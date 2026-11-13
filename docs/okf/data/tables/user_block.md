@@ -1,10 +1,10 @@
 ---
 type: Data Model
 title: user_block
-description: One standing weekly block of a player, as local wall-clock times on a set of weekdays; a soft hint that informs scheduling and never constrains it.
+description: One standing weekly block of a player, hours outside their play times as local wall-clock times on a set of weekdays; a soft hint that informs scheduling and never constrains it.
 resource: ../../../../app/models/user_block.py
 tags: [auth, data]
-generated: { by: claude-code/claude-fable-5-1, at: 2026-09-14T15:15:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-07T10:25:00Z }
 verified: { by: process:test_okf, at: 2026-09-14T17:40:50Z }
 sources:
   - id: model
@@ -37,4 +37,4 @@ Primary key `id`. Foreign key `user_id` to [users](users.md), cascade on delete.
 
 # Rules
 
-A block never writes a [round_availability](round_availability.md) row. Local time and zone are stored, never a UTC mask, so daylight saving does not shift the block. See [scheduling and availability](../../concepts/scheduling-and-availability.md) and [the decision](../../decisions/availability-blocklist.md).
+The rows hold the hours outside a player's play times: the page asks when a player can play and stores the rest of each week here, and `PUT /player-blocks/repeating` replaces the player's rows in one write. A block never writes a [round_availability](round_availability.md) row. Local time and zone are stored, never a UTC mask, so daylight saving does not shift the block. See [scheduling and availability](../../concepts/scheduling-and-availability.md) and [the decision](../../decisions/availability-blocklist.md).

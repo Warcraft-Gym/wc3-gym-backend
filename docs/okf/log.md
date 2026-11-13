@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-11-07
+
+* **Update**: a player states the hours they can play, and the page stores the hours outside them as weekly blocks; `PUT /player-blocks/repeating` replaces a player's whole week in one write. The hours are a guide, and two players whose hours do not meet agree on a time outside them. [The decision](decisions/availability-blocklist.md), [scheduling and availability](concepts/scheduling-and-availability.md) and [user_block](data/tables/user_block.md) state it.
+
 ## 2026-11-01
 
 * **Update**: a cup not drawn yet forgets an entrant that withdraws, with its place in the line and its team, and taking the last draw back forgets the ones who withdrew after it. Once drawn, a withdrawn row stays. [The events module](concepts/events-module.md) and [event_entrant](data/tables/event_entrant.md) state it.

@@ -1896,6 +1896,18 @@ WRITES: dict[str, tuple[WriteCase, int]] = {
         ),
         17,
     ),
+    "PUT /player-blocks/repeating": (
+        lambda w: (
+            "PUT",
+            "/player-blocks/repeating",
+            [
+                {"weekdays": 31, "start_local": "00:00", "end_local": "19:00"},
+                {"weekdays": 96, "start_local": "23:00", "end_local": "10:00"},
+            ],
+            w.zoned(),
+        ),
+        15,
+    ),
     "PUT /player-blocks/repeating/{block_id}": (
         lambda w: (
             "PUT",
