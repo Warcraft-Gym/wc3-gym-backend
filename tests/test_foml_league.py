@@ -20,7 +20,7 @@ from app.models.base import ident
 from app.models.enums import Race
 from app.models.user import User
 from app.models.w3c_stats import W3CStats
-from tests.seed import active
+from tests.seed import active, verify_all
 from tests.test_events import phase
 from tests.test_stage_engine import generate, score, stage_series
 
@@ -107,6 +107,7 @@ def open_the_season(
     event = body["id"]
     for number in range(1, FIELD + 1):
         enrol(number)
+        verify_all()
         entered = client.post(
             f"/events/{event}/entrants",
             json={"race": "HU"},

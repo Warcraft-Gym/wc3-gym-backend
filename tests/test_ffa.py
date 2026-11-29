@@ -16,6 +16,7 @@ from app.models.event_entrant import EventEntrant
 from app.models.event_stage import EventStage
 from app.models.relationships import DBMapSeason
 from app.models.season import Season
+from tests.seed import verify_all
 from tests.test_cup_best_of import maps
 from tests.test_cup_withdraw import entrant_of, withdraw
 from tests.test_stage_engine import generate, players, players_of
@@ -886,6 +887,7 @@ def test_a_player_who_left_a_drawn_lobby_cannot_sign_up_again(
     headers = member(discord_of(first["sides"][0]["user_id"]))
     left = client.delete(f"/events/{event}/entrants/me", headers=headers)
     assert left.status_code == 204, left.text
+    verify_all()
 
     again = client.post(
         f"/events/{event}/entrants", json={"race": "HU"}, headers=headers

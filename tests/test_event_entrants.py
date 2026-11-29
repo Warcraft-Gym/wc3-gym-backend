@@ -16,6 +16,7 @@ from app.models.enums import EntrantKind, EventKind, Race, SignupPolicy
 from app.models.relationships import DBTeamSeasonCaptain
 from app.models.types import utcnow
 from app.models.w3c_stats import W3CStats
+from tests.seed import verify_all
 from tests.test_events import add_event, set_fields
 
 type Member = Callable[..., dict[str, str]]
@@ -31,8 +32,13 @@ def sign_up(
     client: Client,
     event_id: int,
     headers: dict[str, str] | None = None,
+    verify: bool = True,
     **body: str | int,
 ) -> Response:
+    """A self signup; the players hold verified tags, as a cup entry needs,
+    unless the test is about verification."""
+    if verify:
+        verify_all()
     return client.post(
         f"/events/{event_id}/entrants", json={"race": "HU"} | body, headers=headers
     )
@@ -371,6 +377,7 @@ def test_a_player_names_the_race_they_sign_up_on(
 ) -> None:
     """One player plays one race, so a player row without one is refused."""
     event = add_event(kind=EventKind.cup)
+    verify_all()
 
     refused = client.post(
         f"/events/{event}/entrants",
@@ -555,7 +562,7 @@ def test_a_cup_that_takes_verified_players_refuses_an_unverified_tag(
     first, second = seeded["player_ids"][:2]
     event = add_event(kind=EventKind.cup, bnet_required=True)
 
-    refused = sign_up(client, event, member("1"))
+    refused = sign_up(client, event, member("1"), verify=False)
     by_hand = client.post(
         f"/events/{event}/entrants/admin",
         json={"user_id": second, "race": "HU"},
@@ -563,10 +570,46 @@ def test_a_cup_that_takes_verified_players_refuses_an_unverified_tag(
     )
 
     assert refused.status_code == 400
-    assert "verified with Battle.net" in refused.json()["error"]
+    assert "Verify your battle tag with Battle.net" in refused.json()["error"]
     assert by_hand.status_code == 400
+    assert "verified with Battle.net" in by_hand.json()["error"]
     link_battle_net(first)
-    assert sign_up(client, event, member("1")).status_code == 201
+    assert sign_up(client, event, member("1"), verify=False).status_code == 201
+
+
+def test_a_players_own_cup_entry_needs_a_verified_tag(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Member,
+    auth_headers: dict[str, str],
+) -> None:
+    """Any cup, whatever its rules: the player's own signup needs a tag
+    Battle.net verified, a hand-add does not, and verifying lets them in."""
+    first, second = seeded["player_ids"][:2]
+    event = add_event(kind=EventKind.cup)
+
+    refused = sign_up(client, event, member("1"), verify=False)
+    by_hand = client.post(
+        f"/events/{event}/entrants/admin",
+        json={"user_id": second, "race": "HU"},
+        headers=auth_headers,
+    )
+
+    assert refused.status_code == 400
+    assert "Verify your battle tag with Battle.net" in refused.json()["error"]
+    assert by_hand.status_code == 201, by_hand.text
+    link_battle_net(first)
+    assert sign_up(client, event, member("1"), verify=False).status_code == 201
+
+
+def test_a_koth_night_takes_an_unverified_player(
+    client: Client, seeded: dict[str, Any], member: Member
+) -> None:
+    event = add_event(kind=EventKind.koth)
+
+    taken = sign_up(client, event, member("1"), verify=False)
+
+    assert taken.status_code == 201, taken.text
 
 
 def test_turning_verification_on_marks_the_players_already_in(
@@ -579,7 +622,12 @@ def test_turning_verification_on_marks_the_players_already_in(
     player verifies."""
     player = seeded["player_ids"][0]
     event = add_event(kind=EventKind.cup)
-    assert sign_up(client, event, member("1")).status_code == 201
+    added = client.post(
+        f"/events/{event}/entrants/admin",
+        json={"user_id": player, "race": "HU"},
+        headers=auth_headers,
+    )
+    assert added.status_code == 201, added.text
 
     switched = client.put(
         f"/events/{event}", json={"bnet_required": True}, headers=auth_headers

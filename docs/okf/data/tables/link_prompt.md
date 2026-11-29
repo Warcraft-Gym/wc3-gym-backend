@@ -4,7 +4,7 @@ title: link_prompt
 description: A suggestion that an earlier player is a login, answered once by that login, or the notice that another login verified a tag and took it.
 resource: ../../../../app/models/link_prompt.py
 tags: [auth, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-09-24T13:20:36Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-13T12:00:00Z }
 verified: { by: process:test_okf, at: 2026-09-24T13:20:36Z }
 sources:
   - id: model
@@ -46,7 +46,7 @@ Primary key `id`. Foreign keys `person_id` and `user_id` to [users](users.md), d
 
 - Only a tag Battle.net verified on a login joins an earlier player to it unasked. A weaker hint is a suggestion.
 - The workbook import: a row whose real tag a login holds unverified is an earlier player, found again by its open `sheet` suggestion, and written without that tag; the login gets the suggestion. A row naming the login's own Discord id is that login. A new person's Discord name that a login holds is left off the person and becomes a `discord` suggestion to that login. A `Suggested Tag` cell writes a `probable` suggestion and no tag row. New tag rows are dated from the season's start date.
-- The member signup: typing a tag an earlier player holds claims that player at once, unverified; a login with a profile joins it. An earlier player holding only the member's Discord name lets go of the name and becomes a `discord` suggestion. See [user_battle_tag](user_battle_tag.md).
+- The member signup: its Battle.net link token verifies the tag as a link does, so an earlier player holding the tag becomes the profile of a login with none, or joins the login's profile. An earlier player holding only the member's Discord name lets go of the name and becomes a `discord` suggestion. See [user_battle_tag](user_battle_tag.md).
 - A login sees a suggestion that speaks to it alone. An earlier player whose open suggestions speak to two or more logins is shown to none.
 - Only the login's own answer closes a prompt; reading it closes nothing. Accepting a suggestion merges the earlier player into the login, unverified; a merge stop answers 409. Dismissing closes it for good.
 - A Battle.net verify joins every earlier player an open `sheet` suggestion on that tag names; `probable` ones stay suggestions. A verify that takes a tag another login held unverified writes that login a `taken` notice.

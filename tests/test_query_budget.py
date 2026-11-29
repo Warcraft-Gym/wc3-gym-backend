@@ -152,7 +152,7 @@ from app.services.users import UserService, summary_loads
 from tests.test_auth import PNG
 from tests.test_fantasy_locks import schedule, score
 from tests.test_ffa import ffa, lobbies, play
-from tests.test_player_session import member_session
+from tests.test_player_session import link, member_session
 from tests.test_stage_engine import generate
 
 STATS_PER_PLAYER = 8
@@ -1426,6 +1426,15 @@ class Writer:
         body = self.made("POST", "/users/me/tags", {"tag": "Alt#7777"}, self.member())
         return next(tag["id"] for tag in body["tags"] if tag["tag"] == "Alt#7777")
 
+    def verified_tag(self) -> int:
+        """A second tag of P1 that Battle.net verified, so it may become main."""
+        tag_id = self.tag()
+        with Session.begin() as session:
+            row = session.get(UserBattleTag, tag_id)
+            assert row is not None
+            row.bnet_account_id = "acc-alt"
+        return tag_id
+
     def no_login(self) -> int:
         """A person from an earlier season, with no Discord login to stop a merge."""
         with Session.begin() as session:
@@ -1607,7 +1616,12 @@ WRITES: dict[str, tuple[WriteCase, int]] = {
         131,
     ),
     "PUT /users/me/tags/{tag_id}/active": (
-        lambda w: ("PUT", f"/users/me/tags/{w.tag()}/active", None, w.member()),
+        lambda w: (
+            "PUT",
+            f"/users/me/tags/{w.verified_tag()}/active",
+            None,
+            w.member(),
+        ),
         21,
     ),
     "DELETE /users/me/tags/{tag_id}": (
@@ -1859,10 +1873,10 @@ WRITES: dict[str, tuple[WriteCase, int]] = {
         lambda w: (
             "POST",
             "/signup",
-            {"name": "P9", "battleTag": "P9#1234", "race": "HU", "country": "DE"},
+            {"bnet_token": link("P9#1234"), "race": "HU", "country": "DE"},
             w.member("99"),
         ),
-        40,
+        45,
     ),
     "PUT /player-availability": (
         lambda w: (

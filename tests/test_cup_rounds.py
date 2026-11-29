@@ -15,6 +15,7 @@ from app.core.db import Session
 from app.models.enums import Race
 from app.models.user import User
 from app.models.w3c_stats import W3CStats
+from tests.seed import active, verify_all
 from tests.test_awards import play_out
 from tests.test_cup_divisions import field_of, make_cup
 from tests.test_event_divisions import enter
@@ -51,13 +52,15 @@ def finish_leg(client: Client, headers: Headers, event: int, leg: int) -> Any:  
 
 
 def player_with_login(discord_id: str, mmr: int) -> int:
-    """A player whose login names it, so its own check-in finds its entry."""
+    """A player whose login names it, so its own check-in finds its entry, with
+    a tag to verify for its own signup."""
     with Session.begin() as session:
         user = User(
             name=f"P{discord_id}",
             discordTag="",
             discordId=discord_id,
             race=Race.HU,
+            battle_tags=active(f"P{discord_id}#{discord_id}"),
         )
         session.add(user)
         session.flush()
@@ -253,6 +256,7 @@ def test_a_signup_after_the_first_draw_joins_the_later_rounds(
     )
     generate(client, auth_headers, cup["id"], first["stage_ids"][0])
     player_with_login("73", 1600)
+    verify_all()
 
     late = client.post(
         f"/events/{cup['id']}/entrants", json={"race": "HU"}, headers=member("73")

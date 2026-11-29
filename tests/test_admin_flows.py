@@ -11,6 +11,7 @@ The assertions walk that chain one step at a time.
 """
 
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -570,6 +571,41 @@ def test_a_player_w3champions_has_no_rows_for_is_synced(
         "skipped": [],
         "failed": [],
     }
+
+
+def test_a_captain_syncs_both_teams_of_their_event(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fixture's page syncs both sides, so a captain of the event syncs the
+    other team too; a member with no seat, and a captain of another season, do not."""
+    from tests.test_seats import _add_season, _captain
+
+    monkeypatch.setattr(W3CService, "current_season", lambda self: W3C_SEASON)
+    monkeypatch.setattr(
+        W3CService, "get_player_stats", lambda self, bnet_name, season_override=None: []
+    )
+    monkeypatch.setattr(W3CService, "_page_season", lambda *args: (False, True))
+    season, team_a, team_b = (
+        seeded["season_id"],
+        seeded["team_a_id"],
+        seeded["team_b_id"],
+    )
+    url = f"/events/{season}/teams/{team_b}/ladder-sync"
+
+    assert client.post(url, headers=member("1")).status_code == 403
+    other = _add_season("Season next", complete=False, seeded=seeded)
+    _captain(team_a, other, seeded["player_ids"][0])
+    refused = client.post(url, headers=member("1"))
+    assert refused.status_code == 403, refused.text
+    assert refused.json() == {"error": "Not a captain of this event"}
+
+    _captain(team_a, season, seeded["player_ids"][0])
+    synced = client.post(url, headers=member("1"))
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["synced"] == seeded["player_ids"][2:4]
 
 
 def test_a_throttled_w3c_answers_502_on_the_single_player_route(

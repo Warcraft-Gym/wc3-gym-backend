@@ -20,6 +20,7 @@ from app.models.relationships import DBTeamSeasonCaptain
 from app.models.season import Season
 from app.models.team import Team
 from app.models.w3c_stats import W3CStats
+from tests.seed import verify_all
 from tests.test_event_organizers import Headers, Member, grant
 from tests.test_stage_engine import players
 
@@ -55,8 +56,17 @@ def headers_of(member: Member, user_id: int) -> Headers:
 
 
 def sign_up(
-    client: Client, event: int, headers: Headers, name: str, *mates: int
+    client: Client,
+    event: int,
+    headers: Headers,
+    name: str,
+    *mates: int,
+    verify: bool = True,
 ) -> Response:
+    """The captain signs a team up; the players hold verified tags, as their
+    own entry needs, unless the test is about verification."""
+    if verify:
+        verify_all()
     return client.post(
         f"/events/{event}/cup-teams",
         json={"name": name, "member_ids": list(mates)},
@@ -71,6 +81,7 @@ def entrants(client: Client, event: int) -> list[dict[str, Any]]:
 
 
 def accept(client: Client, event: int, team: int, headers: Headers) -> None:
+    verify_all()
     response = client.post(f"/events/{event}/cup-teams/{team}/accept", headers=headers)
     assert response.status_code == 204, response.text
 
@@ -207,12 +218,50 @@ def test_every_player_of_a_team_needs_a_verified_tag_where_the_cup_asks(
     captain, mate = players(2)
     link_battle_net(captain)
 
-    refused = sign_up(client, event, headers_of(member, captain), "Blue", mate)
+    refused = sign_up(
+        client, event, headers_of(member, captain), "Blue", mate, verify=False
+    )
     assert refused.status_code == 400
     assert "verified with Battle.net" in refused.text
     link_battle_net(mate)
-    taken = sign_up(client, event, headers_of(member, captain), "Blue", mate)
+    taken = sign_up(
+        client, event, headers_of(member, captain), "Blue", mate, verify=False
+    )
     assert taken.status_code == 201, taken.text
+
+
+def test_a_captain_and_an_invitee_each_verify_for_their_own_entry(
+    client: Client, member: Member
+) -> None:
+    """Any team cup: the captain's signup and the invitee's accept each need
+    their own verified tag; the captain's signup does not hold the invitee to it."""
+    from tests.test_event_entrants import link_battle_net
+
+    event = cup(name="Own Entry Cup")
+    captain, mate = players(2)
+
+    refused = sign_up(
+        client, event, headers_of(member, captain), "Blue", mate, verify=False
+    )
+    assert refused.status_code == 400
+    assert "Verify your battle tag with Battle.net" in refused.text
+    link_battle_net(captain)
+    made = sign_up(
+        client, event, headers_of(member, captain), "Blue", mate, verify=False
+    )
+    assert made.status_code == 201, made.text
+
+    team = made.json()["team"]["id"]
+    declined = client.post(
+        f"/events/{event}/cup-teams/{team}/accept", headers=headers_of(member, mate)
+    )
+    assert declined.status_code == 400
+    assert "Verify your battle tag with Battle.net" in declined.text
+    link_battle_net(mate)
+    taken = client.post(
+        f"/events/{event}/cup-teams/{team}/accept", headers=headers_of(member, mate)
+    )
+    assert taken.status_code == 204, taken.text
 
 
 def test_a_team_cup_draws_complete_teams_and_any_member_reports(

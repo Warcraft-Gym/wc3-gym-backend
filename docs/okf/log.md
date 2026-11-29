@@ -1,5 +1,14 @@
 # Bundle history
 
+## 2026-11-29
+
+* **Update**: `POST /events/{event_id}/teams/{team_id}/ladder-sync` takes a captain of that event as well as an admin, so a fixture's page syncs both sides; anyone else answers 403. [W3Champions](concepts/w3champions.md).
+
+## 2026-11-13
+
+* **Add**: [a profile comes from Battle.net](decisions/bnet-verified-accounts.md). `POST /signup` makes a profile only from a Battle.net link token, `bnet_token`, named after the tag without its number and with the tag verified; it reads no name or battle tag and asks W3Champions nothing. An open season takes a member only with a verified main tag (403), and a player's own cup entry, a captain's team signup and an accepted invite need one too (400). `PUT /user-info` takes no name or tag, and `PUT /users/me/tags/{tag_id}/active` refuses an unverified row (409). [Users](data/tables/users.md), [user_battle_tag](data/tables/user_battle_tag.md), [the events module](concepts/events-module.md).
+* **Update**: `GET /users/me/bnet/start?back=` signs the frontend page to come back to, and the callback answers that page with `bnet` and `bnet_tag`; the link token lasts 30 minutes. [Authentication](api/auth.md).
+
 ## 2026-11-01
 
 * **Update**: a cup not drawn yet forgets an entrant that withdraws, with its place in the line and its team, and taking the last draw back forgets the ones who withdrew after it. Once drawn, a withdrawn row stays. [The events module](concepts/events-module.md) and [event_entrant](data/tables/event_entrant.md) state it.

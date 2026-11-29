@@ -4,7 +4,7 @@ title: W3Champions
 description: The ranked ladder service the app reads MMR, per-race stats and match history from, with a timeout, a throttle answer, and two separate sync pipelines.
 resource: ../../../app/services/w3c.py
 tags: [w3champions]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-31T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 sources:
   - id: client
     resource: ../../../app/services/w3c.py
@@ -21,7 +21,7 @@ sources:
 
 | Data | Endpoint family | Stored in | Trigger |
 |---|---|---|---|
-| MMR and wins and losses per race and season | player stats | `w3cstats`, `users.w3c_synced_at` | the Sync W3C buttons, `POST /users/{id}/w3c-sync`, `POST /events/{event_id}/teams/{team_id}/ladder-sync`, a KOTH signup (at most once an hour per tag), every cup signup and an event signup that checks eligibility (at most once an hour per player), the daily job |
+| MMR and wins and losses per race and season | player stats | `w3cstats`, `users.w3c_synced_at` | the Sync W3C buttons, `POST /users/{id}/w3c-sync`, `POST /events/{event_id}/teams/{team_id}/ladder-sync` (an admin, or a captain of that event, so a fixture's page syncs both sides), a KOTH signup (at most once an hour per tag), every cup signup and an event signup that checks eligibility (at most once an hour per player), the daily job |
 | the flag of a player with no country | personal settings | `users.country`; a country already set is never replaced | every stats sync of a player with no country |
 | ranked 1v1 matches | match search, 100 per page | `w3c_ladder_matches`, the `ladder_sync` ledger | the Sync Ladder button, `POST /events/{id}/ladder-sync` in chunks, a cup signup (the current W3Champions season, once the answer is out, at most once an hour per player), the daily job |
 | the season list | ladder seasons | nothing; read when `current_w3c_season` is unset | on demand |
