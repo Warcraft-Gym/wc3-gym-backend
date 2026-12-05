@@ -187,8 +187,9 @@ class KothBracket(SQLModel):
 
 
 class KothBoard(SQLModel):
-    """The whole night in one read: its header, who waits for a bracket, and
-    every bracket with its king, its line and the series it played."""
+    """The whole night in one read: its header, who waits for a bracket,
+    every bracket with its king, its line and the series it played, and the
+    friendlies between players of different brackets, newest first."""
 
     historical: bool = False
     date_label: str | None = None
@@ -202,6 +203,7 @@ class KothBoard(SQLModel):
     # Rows no bracket holds yet; the admin places them, so they carry no rating
     unplaced: list[KothPlayer] = []
     brackets: list[KothBracket] = []
+    friendlies: list[KothPlayed] = []
 
 
 class KothBracketWinner(SQLModel):

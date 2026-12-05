@@ -105,6 +105,14 @@ def read_in(
             for row in entrants
             if row.division_id is None and row.withdrawn_at is None
         ],
+        friendlies=_played(
+            [one for one in chains.get(None, []) if one.result_kind == "friendly"],
+            [],
+            every_row,
+            users,
+            mmrs,
+            replays,
+        ),
         brackets=[
             _bracket(
                 division,
