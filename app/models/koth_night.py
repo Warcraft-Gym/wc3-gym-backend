@@ -34,6 +34,7 @@ class ResultAdd(SQLModel):
 
     winner_id: int
     loser_id: int
+    friendly: bool = False  # played, but not for the crown or a place
 
 
 class SeriesStart(SQLModel):
@@ -133,6 +134,8 @@ class KothPlayed(SQLModel):
     `winner_side` is the side of the series the winner played, so a client
     turns the result around with the other side and needs no series read.
     `forfeit` marks a series the loser gave up by leaving the night.
+    `friendly` marks a game played outside the fight for the crown: it reads
+    `none` and earns no place.
     """
 
     series_id: int
@@ -142,6 +145,7 @@ class KothPlayed(SQLModel):
     throne: Literal["moved", "held", "none"]
     replay: bool = False
     forfeit: bool = False
+    friendly: bool = False
 
 
 class KothHistoricalSeries(SQLModel):

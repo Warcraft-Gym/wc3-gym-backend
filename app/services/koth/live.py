@@ -150,7 +150,7 @@ def add_result(night_id: int, data: ResultAdd, preview: bool = False) -> KothBoa
 
         def score() -> None:
             row.player1_score, row.player2_score = 1, 0
-            row.result_kind = "played"
+            row.result_kind = "friendly" if data.friendly else "played"
             stage_engine.after_score(session, row, False, None)
 
         _fix(session, event_id, row, score)
@@ -302,8 +302,9 @@ def _score(session: OrmSession, row: Series, winner: int, kind: str = "played") 
     turned = not was_scored or was_slot != winner
     row.player1_score = 1 if winner == 1 else 0
     row.player2_score = 0 if winner == 1 else 1
+    friendly = row.result_kind == "friendly"
     # The same result sent again keeps its kind, so a forfeit stays a forfeit
-    if turned:
+    if turned and not friendly:
         row.result_kind = kind
     stage_engine.game_one(session, row)
     session.flush()
@@ -312,7 +313,7 @@ def _score(session: OrmSession, row: Series, winner: int, kind: str = "played") 
         stage_engine.after_score(session, row, was_scored, was_slot)
         beaten = stage_engine.entrant_of(row, takes_loser=True)
         loser = session.get(EventEntrant, beaten) if beaten else None
-        if loser is not None:
+        if loser is not None and not friendly:
             _to_the_end(session, loser)
 
 

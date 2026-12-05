@@ -101,7 +101,7 @@ class Series(SeriesBase, DBModel, table=True):
     side_size: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
     # How the sides are chosen: drafted by the captains, or any pick
     pick_rule: str | None = Field(default=None, max_length=10)
-    # played, walkover or forfeit
+    # played, walkover, forfeit or friendly (a koth game outside the crown)
     result_kind: str = Field(
         default="played", max_length=10, sa_column_kwargs={"server_default": "played"}
     )

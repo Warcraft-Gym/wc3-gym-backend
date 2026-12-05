@@ -4,7 +4,7 @@ title: series
 description: One series between two sides, a best-of with its scores, time, host, off races, result kind and the feeder graph a bracket runs on.
 resource: ../../../../app/models/series.py
 tags: [events, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-12T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T03:23:37Z }
 verified: { by: process:test_okf, at: 2026-09-14T17:40:50Z }
 sources:
   - id: model
@@ -45,7 +45,7 @@ The first block is on `SeriesBase`, which the series payloads carry. The rest st
 | `side_size` | INTEGER | no | Players per side: 1 for a 1v1, 2 for a 2v2. |
 | `pick_rule` | VARCHAR | yes | How the sides of a fixture series are chosen: `drafted` by the captains, or `any`. Null on a series outside a template. |
 | `result_unavailable` | BOOLEAN | no | A historical played series whose outcome is unknown. Both scores must be null. |
-| `result_kind` | VARCHAR | no | `played`, `walkover` or `forfeit`. |
+| `result_kind` | VARCHAR | no | `played`, `walkover`, `forfeit` or `friendly` (a KOTH game played outside the fight for the crown, which no crown, table or award counts). |
 | `slot1_from_series_id` | INTEGER | yes | The series that feeds side A. Null when side A is seeded directly. |
 | `slot1_takes_loser` | BOOLEAN | no | On: side A takes the loser of that series, as a lower bracket does. |
 | `slot2_from_series_id` | INTEGER | yes | The series that feeds side B. |
