@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-05
+
+* **Update**: an admin adds a KOTH result as a friendly, `POST /koth/nights/{id}/results` with `friendly` true: a game played outside the fight for the crown. It never moves the crown, the bracket's table and awards do not count it, and `KothPlayed` carries `friendly`. A friendly may pair rows of two brackets; it then has no bracket, and the board lists it under `friendlies`. [KOTH night](concepts/koth.md) and [series](data/tables/series.md) state it.
+
 ## 2026-11-01
 
 * **Update**: a cup not drawn yet forgets an entrant that withdraws, with its place in the line and its team, and taking the last draw back forgets the ones who withdrew after it. Once drawn, a withdrawn row stays. [The events module](concepts/events-module.md) and [event_entrant](data/tables/event_entrant.md) state it.
