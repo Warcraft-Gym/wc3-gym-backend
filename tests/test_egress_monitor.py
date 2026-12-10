@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import Any, Self
 
 import pytest
-import requests
 from httpx2 import Client
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -14,11 +13,9 @@ from sqlalchemy.exc import DBAPIError
 from app.core.db import Session
 from app.models.egress_ledger import EgressLedger
 from app.models.monitor_state import MonitorState
-from app.services import discord, egress, egress_monitor, egress_snapshot, interactions
+from app.services import egress, egress_monitor, egress_snapshot
 from app.services.egress import Day
 from app.services.egress_monitor import Level
-from tests.discord import APP_ID, WEBHOOK, signed
-from tests.discord import TOKEN as DISCORD_TOKEN
 
 SECRET = "monitor-secret"
 FAKE_ID = "123456789012345678"
@@ -824,9 +821,11 @@ def charge(
     }
 
 
+# The plan fee, billed past the credit from its first day; it is not usage
+FEE = charge("Pro", 0.67, 1, category="Other", billed=0.67)
 # $0.61 used, $0.57 on the complete day: $0.61 + 28 days × $0.57 = $16.57 on pace
 CHARGES = [
-    charge("Pro", 0.67, 1, category="Subscription Licenses"),
+    FEE,
     charge("ISR Writes", 0.12, 30_000, "Writes"),
     charge("ISR Writes", 0.04, 10_000, "Writes", day_end=PARTIAL),
     charge("CDN Requests", 0.20, 100_000, "Requests"),
@@ -919,9 +918,9 @@ def test_the_digest_shows_the_credit_used_this_billing_period(
         "```\n"
         "CDN cache hits: 75% of requests"
     )
-    team, charges, cdn = vercel
+    team, charges, cdn, hobby = vercel
     assert team["url"] == "https://api.vercel.com/v2/teams/team_test"
-    assert charges["url"] == "https://api.vercel.com/v1/billing/charges"
+    assert charges["url"] == hobby["url"] == "https://api.vercel.com/v1/billing/charges"
     assert cdn["url"] == "https://api.vercel.com/v2/usage"
     for call in vercel:
         assert call["headers"] == {"Authorization": f"Bearer {TOKEN}"}
@@ -930,6 +929,9 @@ def test_the_digest_shows_the_credit_used_this_billing_period(
     window = {"from": "2026-09-27T07:00:00.000Z", "to": "2026-09-29T00:29:00.000Z"}
     assert charges["params"] == {"teamId": "team_test", **window}
     assert cdn["params"] == {"teamId": "team_test", "type": "requests", **window}
+    # The Hobby field reads the last 30 days to the same minute
+    last_30 = {"from": "2026-08-30T00:30:00.000Z", "to": window["to"]}
+    assert hobby["params"] == {"teamId": "team_test", **last_30}
     current = state(egress_monitor.VERCEL_KEY)
     assert current is not None and current.level == "normal"
 
@@ -947,7 +949,7 @@ def hobby_charge(
 
 # Eight complete billing days, 21-28 Sep, and the day still open at NOW
 HOBBY_CHARGES = [
-    charge("Pro", 0.67, 1, category="Subscription Licenses"),
+    FEE,
     charge("Build CPU Minutes", 0.09, 40, "minute"),
     charge("Image Optimization Cache Reads", 0, 0, "Reads"),
     hobby_charge("ISR Writes", 6_000, "Writes", 29, "wc3-gnl-website"),
@@ -982,159 +984,31 @@ def hobby_lines(latest: str = "<t:1790641800:d>") -> str:
     )
 
 
-def press(client: Client) -> None:
-    """Press the button on the digest `digest-1` through the interactions route."""
-    body, headers = signed(
-        {
-            "type": interactions.COMPONENT,
-            "application_id": APP_ID,
-            "token": DISCORD_TOKEN,
-            "channel_id": "chan-1",
-            "member": {"user": {"id": "1", "username": "p1"}},
-            "message": {"id": "digest-1"},
-            "data": {"custom_id": "vercel-hobby", "component_type": 2},
-        }
-    )
-    resp = client.post("/discord/interactions", content=body, headers=headers)
-    assert resp.json() == {"ok": True}
-
-
-@pytest.fixture
-def edits(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
-    """The edits the webhook would receive, by message URL."""
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    class Edited:
-        def raise_for_status(self) -> None: ...
-
-    def patch(url: str, json: dict[str, Any], timeout: float) -> Edited:
-        calls.append((url, json))
-        return Edited()
-
-    monkeypatch.setattr(egress_monitor.requests, "patch", patch)
-    return calls
-
-
-def test_the_button_comes_off_and_the_usage_against_hobby_posts_once(
-    client: Client,
-    public_key: None,
-    discord_calls: list[tuple[str, str, Any]],
+def test_the_pro_digest_shows_the_hobby_limits_too(
     monkeypatch: pytest.MonkeyPatch,
     sent: list[dict[str, Any]],
     vercel: list[dict[str, Any]],
-    edits: list[tuple[str, dict[str, Any]]],
 ) -> None:
-    monkeypatch.setattr(egress_monitor, "utcnow", lambda: NOW)
-    monkeypatch.setenv("DEV_ALERTS_VERCEL_USAGE_URL", "https://vercel.test/usage")
-    monkeypatch.setenv("DEV_ALERTS_SUPABASE_USAGE_URL", "https://supabase.test/usage")
+    """A meter past Hobby colours nothing on Pro, and the plan fee is not usage."""
     answer(monkeypatch, vercel, charges=HOBBY_CHARGES)
-    press(client)
-    assert edits == [
-        ("https://discord.test/webhook/messages/digest-1", {"components": []})
-    ]
-    # The bot posts the reply to the digest and drops the private "thinking" one
-    [(method, url, reply), dropped] = discord_calls
-    assert (method, url) == ("POST", f"{discord.API_URL}/channels/chan-1/messages")
-    assert dropped[:2] == ("DELETE", f"{WEBHOOK}/messages/@original")
-    assert reply["message_reference"] == {
-        "message_id": "digest-1",
-        "fail_if_not_exists": False,
-    }
-    embed = reply["embeds"][0]
-    assert embed["title"] == "Vercel usage compared with Hobby limits"
-    assert embed["color"] == egress_monitor.AMBER
-    assert embed["description"] == (
-        "If the team were on Hobby, 1 of 3 meters would be past their limit or on pace for it."
-    )
-    assert embed["fields"] == [
-        {"name": "Meters", "value": hobby_lines(), "inline": False},
-        {
-            "name": "Dashboards",
-            "value": "[Vercel usage](https://vercel.test/usage)",
-            "inline": False,
-        },
-    ]
-    assert reply["allowed_mentions"] == {"parse": []}
-    # The last 30 days up to a minute before the press; no team or CDN read
-    [charges] = vercel
-    assert charges["url"] == "https://api.vercel.com/v1/billing/charges"
-    assert charges["params"] == {
-        "teamId": "team_test",
-        "from": "2026-08-30T00:30:00.000Z",
-        "to": "2026-09-29T00:29:00.000Z",
-    }
-    assert sent == []
-
-
-def test_the_button_answers_privately_when_it_cannot_come_off(
-    client: Client,
-    public_key: None,
-    discord_calls: list[tuple[str, str, Any]],
-    monkeypatch: pytest.MonkeyPatch,
-    sent: list[dict[str, Any]],
-    vercel: list[dict[str, Any]],
-) -> None:
-    """A digest from another webhook, or one Discord took down, cannot be edited."""
-
-    def refused(url: str, json: dict[str, Any], timeout: float) -> None:
-        raise requests.HTTPError(response=SimpleNamespace(status_code=404))
-
-    monkeypatch.setattr(egress_monitor.requests, "patch", refused)
-    answer(monkeypatch, vercel, charges=HOBBY_CHARGES)
-    press(client)
-    [(method, url, reply)] = discord_calls
-    assert (method, url) == ("PATCH", f"{WEBHOOK}/messages/@original")
-    assert reply["embeds"][0]["title"] == "Vercel usage compared with Hobby limits"
-    assert "message_reference" not in reply
-
-
-def test_the_button_says_why_when_usage_cannot_be_read(
-    client: Client,
-    public_key: None,
-    discord_calls: list[tuple[str, str, Any]],
-    monkeypatch: pytest.MonkeyPatch,
-    sent: list[dict[str, Any]],
-    vercel: list[dict[str, Any]],
-) -> None:
-    answer(monkeypatch, vercel, status=503, failing="/v1/billing/charges")
-    press(client)
-    answer(monkeypatch, vercel, status=403, failing="/v1/billing/charges")
-    press(client)
-    monkeypatch.delenv("VERCEL_USAGE_TOKEN")
-    press(client)
-    assert [reply for _, _, reply in discord_calls] == [
-        {"content": "Vercel did not answer. Try again in a minute."},
-        {
-            "content": "Vercel refused the usage token. "
-            "Set `VERCEL_USAGE_TOKEN` to a new token scoped to the team."
-        },
-        {"content": "Vercel usage is not read on this deployment."},
-    ]
-
-
-def test_the_pro_digest_carries_the_button(
-    monkeypatch: pytest.MonkeyPatch,
-    sent: list[dict[str, Any]],
-    vercel: list[dict[str, Any]],
-) -> None:
-    answer(monkeypatch, vercel)
     run(monkeypatch, daily(20))
-    assert sent[0]["components"] == [
-        {
-            "type": 1,
-            "components": [
-                {
-                    "type": 2,
-                    "style": 2,
-                    "label": "Compare with Hobby limits",
-                    "custom_id": "vercel-hobby",
-                }
-            ],
-        }
-    ]
+    payload = sent[0]
+    embed = payload["embeds"][0]
+    assert "components" not in payload
+    assert embed["color"] == egress_monitor.BLUE
+    assert embed["description"] == "All normal."
+    fields = [f["name"] for f in embed["fields"]]
+    assert fields[-2:] == [egress_monitor.VERCEL_FIELD, egress_monitor.HOBBY_FIELD]
+    assert {f["name"]: f["value"] for f in embed["fields"]}[
+        egress_monitor.HOBBY_FIELD
+    ] == hobby_lines()
+    value = vercel_field(payload)
+    assert value is not None and "On demand" not in value and "Pro" not in value
+    current = state(egress_monitor.VERCEL_KEY)
+    assert current is not None and current.level == "normal"
 
 
-def test_on_hobby_the_digest_shows_the_limits_and_no_button(
+def test_on_hobby_the_digest_shows_the_limits_in_place_of_the_credit(
     monkeypatch: pytest.MonkeyPatch,
     sent: list[dict[str, Any]],
     vercel: list[dict[str, Any]],
@@ -1143,9 +1017,7 @@ def test_on_hobby_the_digest_shows_the_limits_and_no_button(
         monkeypatch, vercel, team={"billing": {"plan": "hobby"}}, charges=HOBBY_CHARGES
     )
     run(monkeypatch, daily(20))
-    payload = sent[0]
-    embed = payload["embeds"][0]
-    assert "components" not in payload
+    embed = sent[0]["embeds"][0]
     assert embed["color"] == egress_monitor.AMBER
     assert embed["description"] == (
         "1 of 3 Vercel meters are past their Hobby limit or on pace for it."
@@ -1226,7 +1098,6 @@ def test_without_both_variables_vercel_is_skipped(
     run(monkeypatch, daily(20))
     assert vercel == []
     assert vercel_field(sent[0]) is None
-    assert "components" not in sent[0]
     assert state(egress_monitor.VERCEL_KEY) is None
 
 
@@ -1421,18 +1292,29 @@ def test_a_digest_with_every_field_fits_discords_limits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     services = [egress_monitor.Service("x" * 300, 10.0**12, "Requests", 10.0**9)] * 50
+    over = [
+        egress_monitor.Meter(
+            name, "Requests", limit, 10.0**12, 10.0**12, "x" * 300, 1.0
+        )
+        for name, limit in egress_monitor.HOBBY.items()
+    ]
+    hobby = egress_monitor.Hobby(NOW, False, 30, 7, NOW, over)
     usage = egress_monitor.Vercel(
-        NOW, NOW + timedelta(days=30), NOW, 10.0**12, 10.0**12, 10.0**12, services, 1.0
+        NOW,
+        NOW + timedelta(days=30),
+        NOW,
+        10.0**12,
+        10.0**12,
+        10.0**12,
+        services,
+        1.0,
+        hobby,
     )
     m = egress_monitor.meters(daily(20_000), NOW)
     payload = egress_monitor.digest(m, [], None, 499.0, None, usage)
     names = [f["name"] for f in payload["embeds"][0]["fields"]]
-    assert names[:4] == [
-        egress_monitor.EGRESS_FIELD,
-        egress_monitor.DB_FIELD,
-        egress_monitor.ROUTES_FIELD,
-        egress_monitor.VERCEL_FIELD,
-    ]
+    assert names[:2] == [egress_monitor.EGRESS_FIELD, egress_monitor.DB_FIELD]
+    assert names[-2:] == [egress_monitor.VERCEL_FIELD, egress_monitor.HOBBY_FIELD]
     assert size(payload) <= 6000
 
 
