@@ -1008,6 +1008,45 @@ def test_the_pro_digest_shows_the_hobby_limits_too(
     assert current is not None and current.level == "normal"
 
 
+@pytest.mark.parametrize("failure", ["timeout", "server error", "bad line"])
+def test_a_failed_hobby_read_keeps_the_credit_read(
+    monkeypatch: pytest.MonkeyPatch,
+    sent: list[dict[str, Any]],
+    vercel: list[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    failure: str,
+) -> None:
+    """Only the second charges read fails: the credit, its colour and its row stand."""
+    billed = charge("Build CPU Minutes", 0.30, billed=0.30)
+    answer(monkeypatch, vercel, charges=[*CHARGES, billed])
+    answered: Any = egress_monitor.requests.get  # the fake from answer()
+
+    def second_fails(url: str, **kwargs: object) -> object:
+        response = answered(url, **kwargs)
+        if url.endswith("/charges") and len(vercel) == 4:
+            if failure == "timeout":
+                raise egress_monitor.requests.Timeout(f"{url} {kwargs['headers']}")
+            if failure == "server error":
+                error = egress_monitor.requests.HTTPError("503 for url")
+                error.response = SimpleNamespace(status_code=503)  # type: ignore[assignment]
+                raise error
+            return SimpleNamespace(status_code=200, text="{", raise_for_status=dict)
+        return response
+
+    monkeypatch.setattr(egress_monitor.requests, "get", second_fails)
+    run(monkeypatch, daily(20))
+    embed = sent[0]["embeds"][0]
+    assert embed["color"] == egress_monitor.AMBER
+    assert "billing on demand" in embed["description"]
+    value = vercel_field(sent[0])
+    assert value is not None and "On demand" in value
+    assert egress_monitor.HOBBY_FIELD not in [f["name"] for f in embed["fields"]]
+    assert "vercel hobby usage not read" in caplog.text
+    assert all(TOKEN not in r.getMessage() for r in caplog.records)
+    current = state(egress_monitor.VERCEL_KEY)
+    assert current is not None and current.level == "amber"
+
+
 def test_on_hobby_the_digest_shows_the_limits_in_place_of_the_credit(
     monkeypatch: pytest.MonkeyPatch,
     sent: list[dict[str, Any]],

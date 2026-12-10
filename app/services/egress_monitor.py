@@ -1029,7 +1029,13 @@ def vercel_usage(now: datetime) -> Vercel | Hobby | Level | None:
     hit = sum(d.get("request_hit_count") or 0 for d in days)
     miss = sum(d.get("request_miss_count") or 0 for d in days)
     # ponytail: a second charges read; read the wider window once if the run gets slow
-    hobby = hobby_usage(token, team, now, actual=False)
+    try:
+        hobby = hobby_usage(token, team, now, actual=False)
+    except (requests.RequestException, ValueError, KeyError) as error:
+        # A failed Hobby read leaves out its table, never the credit read above
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        log.warning("vercel hobby usage not read: %s %s", type(error).__name__, status)
+        hobby = None
     return Vercel(
         start=start,
         end=end,
