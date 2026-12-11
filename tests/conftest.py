@@ -297,10 +297,11 @@ def checkin_day(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    """The post pacing waits on this clock, so no test sleeps for real."""
-    from app.services import discord_posts
+    """No Discord wait or post pacing sleeps for real: they sleep on this clock."""
+    from app.services import discord, discord_posts
 
     clock = Clock()
     monkeypatch.setattr(discord_posts, "utcnow", clock.read)
     monkeypatch.setattr(discord_posts, "sleep", clock.sleep)
+    monkeypatch.setattr(discord, "sleep", clock.sleep)
     return clock

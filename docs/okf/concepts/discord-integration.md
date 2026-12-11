@@ -4,7 +4,7 @@ title: Discord integration
 description: Slash commands arrive through a separate adapter and are checked and answered here, cards are posted and edited under a rate limit, cups announce themselves to the members who opt in, and season roles are mirrored to the guild on a button press.
 resource: ../../../app/services/interactions.py
 tags: [discord]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-27T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-11T09:34:49Z }
 sources:
   - id: interactions
     resource: ../../../app/services/interactions.py
@@ -53,7 +53,7 @@ A press on the event card answers privately from the presser's `GET /me/events` 
 
 A reported result that a player or a captain changes through the report (`PUT /player-series/{id}` or `/report-result`), or takes back (`DELETE /series/{id}/result`), also gets a note beside the card in the results channel, through `discord_posts.post_result_change`. The note names who made the change, a player of the series or a captain, and shows the score before and after behind spoilers, as the card does. When the score stands, it says the games or the races played changed. A note is a `discord_post` row of kind `result_change`, so the channel's pacing counts it, and it is never edited: it records one change. An admin's write, a captain's edit through `PUT /series/{id}` and a first report post no note.
 
-Discord allows five edits per five seconds per channel. `discord_posts.refresh_series` claims an edit with one UPDATE, waits when the channel had an edit in the last second, and skips a post already edited after its latest change, so a burst collapses to the last state. `discord._channel_call` waits out one 429. Never loop edits per write, and never use an in-memory queue or lock: no process survives a request on Vercel. See [the decision](../decisions/discord-rate-limit.md).
+Discord allows five edits per five seconds per channel. `discord_posts.refresh_series` claims an edit with one UPDATE, waits when the channel had an edit in the last second, and skips a post already edited after its latest change, so a burst collapses to the last state. `discord._channel_call` and the membership check `discord.role_for` each wait out one 429: they wait the seconds Discord names, at most `RETRY_WAIT_LIMIT`, and try once more. Every other guild read answers a 429 at once, with no wait. Never loop edits per write, and never use an in-memory queue or lock: no process survives a request on Vercel. See [the decision](../decisions/discord-rate-limit.md).
 
 Card rules: a mention is a call to action, so `/upcoming` tags nobody and the reminder tags the casters and the players; the change note names its author inside the embed and allows no mention, so it notifies nobody; no database ids on a card; the round number, not the week; a player reads `{flag} {name} ({race} {mmr})` with the race played, else the signup race; every time is a Discord timestamp; the veto shows what the season's `map_rules` say.
 
@@ -74,7 +74,7 @@ The cup's thread opens with its first draw or series message, under its open mes
 
 The Discord login reads the account once, with a token that only identifies it, and keeps no token; the bot token reads the guild membership. `DISCORD_GUILD_ID` names the guild. Which guild it names is a maintainers' decision, never a configuration fix for a guest classification.
 
-Every Discord call goes through one `requests.Session` in `app/services/discord.py`, so calls reuse a connection. `role_for` keeps each account's member or guest answer for `ROLE_TTL` seconds in the process, so a guild join or leave shows within a minute; a failed read is never kept. `app_emojis` keeps the first successful read for the life of the process and reads again after a failure.
+Every Discord call goes through one `requests.Session` in `app/services/discord.py`, so calls reuse a connection. `role_for` keeps each account's member or guest answer for `ROLE_TTL` seconds in the process, so a guild join or leave shows within a minute; a failed read is never kept. A failed read answers 502; a 429 gets its one wait first. `app_emojis` keeps the first successful read for the life of the process and reads again after a failure.
 
 `discord_role_binding` maps a role kind and scope to a guild role. `POST /config/discord-roles/sync` grants and revokes season roles; it never touches admin or coach roles, and it runs only when an admin presses the button. The bot's role must sit directly above the season roles in the guild's role list and below everything else, because a bot manages only roles below its own. See [roles](roles-and-permissions.md).
 

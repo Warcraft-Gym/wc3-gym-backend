@@ -6,12 +6,14 @@ all, and the suite fails any call a test did not stand in for.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import pytest
+import requests
 from httpx2 import Client
 
 from app.core.db import Session
+from app.core.exceptions import ApiError
 from app.models.admin_grant import AdminGrant
 from app.models.base import ident
 from app.models.discord_role_binding import DiscordRoleBinding
@@ -21,6 +23,7 @@ from app.models.season import Season
 from app.models.user import User
 from app.models.user_team_season import DBUserTeamSeason
 from app.services import discord, discord_roles
+from tests.discord import Clock
 from tests.seed import active
 from tests.test_discord_auth import GUILD_ID, FakeResponse
 
@@ -853,3 +856,127 @@ def test_role_for_asks_discord_once_per_ttl(
     now[0] += 2
     assert discord.role_for("7") == "member"
     assert len(calls) == 2
+
+
+class NotJson(FakeResponse):
+    def json(self) -> Never:
+        raise requests.JSONDecodeError("Expecting value", "", 0)
+
+
+def _member_reads(monkeypatch: pytest.MonkeyPatch, *answers: FakeResponse) -> list[str]:
+    """Answer the bot's reads with those answers in turn and record every url."""
+    calls: list[str] = []
+    queue = list(answers)
+
+    def request(method: str, url: str, **kwargs: object) -> FakeResponse:
+        calls.append(url)
+        return queue.pop(0)
+
+    monkeypatch.setenv("DISCORD_GUILD_ID", GUILD_ID)
+    monkeypatch.setattr(discord._session, "request", request)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("second", "role"),
+    [
+        pytest.param(FakeResponse(200, {"roles": []}), "member", id="member"),
+        pytest.param(FakeResponse(404, {}), "guest", id="guest"),
+    ],
+)
+def test_role_for_waits_out_one_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    bot_token: None,
+    clock: Clock,
+    second: FakeResponse,
+    role: str,
+) -> None:
+    calls = _member_reads(monkeypatch, FakeResponse(429, {"retry_after": 0.4}), second)
+
+    assert discord.role_for("7") == role
+    assert clock.sleeps == [0.4]
+    assert calls == [f"{MEMBERS}/7"] * 2
+    # The second answer is kept: the next load reads nothing
+    assert discord.role_for("7") == role
+    assert len(calls) == 2
+
+
+def test_role_for_answers_502_on_a_second_rate_limit(
+    monkeypatch: pytest.MonkeyPatch, bot_token: None, clock: Clock
+) -> None:
+    limited = FakeResponse(429, {"retry_after": 0.4})
+    calls = _member_reads(monkeypatch, limited, limited)
+
+    with pytest.raises(ApiError) as refused:
+        discord.role_for("7")
+    assert refused.value.status_code == 502
+    assert clock.sleeps == [0.4]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "limited",
+    [
+        pytest.param(FakeResponse(429, {"retry_after": 9.0}), id="above the limit"),
+        pytest.param(FakeResponse(429, {}), id="no retry_after"),
+        pytest.param(NotJson(429, {}), id="no json body"),
+    ],
+)
+def test_role_for_waits_at_most_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    bot_token: None,
+    clock: Clock,
+    limited: FakeResponse,
+) -> None:
+    _member_reads(monkeypatch, limited, FakeResponse(200, {"roles": []}))
+
+    assert discord.role_for("7") == "member"
+    assert clock.sleeps == [discord.RETRY_WAIT_LIMIT]
+
+
+@pytest.mark.parametrize(("status", "role"), [(200, "member"), (404, "guest")])
+def test_role_for_reads_once_without_a_wait(
+    monkeypatch: pytest.MonkeyPatch,
+    bot_token: None,
+    clock: Clock,
+    status: int,
+    role: str,
+) -> None:
+    calls = _member_reads(monkeypatch, FakeResponse(status, {"roles": []}))
+
+    assert discord.role_for("7") == role
+    assert len(calls) == 1
+    assert clock.sleeps == []
+
+
+@pytest.mark.parametrize("failure", ["no bot token", "network error", "server error"])
+def test_role_for_answers_502_at_once_on_any_other_failure(
+    monkeypatch: pytest.MonkeyPatch, bot_token: None, clock: Clock, failure: str
+) -> None:
+    calls: list[str] = []
+
+    def request(method: str, url: str, **kwargs: object) -> FakeResponse:
+        calls.append(url)
+        if failure == "network error":
+            raise requests.ConnectionError("unreachable")
+        return FakeResponse(503, {})
+
+    monkeypatch.setattr(discord._session, "request", request)
+    if failure == "no bot token":
+        monkeypatch.delenv("DISCORD_BOT_TOKEN")
+
+    with pytest.raises(ApiError) as refused:
+        discord.role_for("7")
+    assert refused.value.status_code == 502
+    assert len(calls) == (0 if failure == "no bot token" else 1)
+    assert clock.sleeps == []
+
+
+def test_member_roles_does_not_wait_out_a_rate_limit(
+    monkeypatch: pytest.MonkeyPatch, bot_token: None, clock: Clock
+) -> None:
+    calls = _member_reads(monkeypatch, FakeResponse(429, {"retry_after": 0.4}))
+
+    assert discord.member_roles("7") is None
+    assert len(calls) == 1
+    assert clock.sleeps == []

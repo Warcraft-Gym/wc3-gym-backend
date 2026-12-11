@@ -24,7 +24,7 @@ API_URL = "https://discord.com/api/v10"
 
 # Seconds a Discord call can hold the thread before it fails.
 REQUEST_TIMEOUT = 10
-# The longest a channel call waits out a rate limit before it gives up.
+# The longest a channel call or the membership check waits out a rate limit.
 RETRY_WAIT_LIMIT = 5.0
 # Seconds a guild membership answer is reused before the bot asks again.
 ROLE_TTL = 60.0
@@ -106,7 +106,16 @@ def role_for(discord_id: str) -> str:
     if cached and cached[0] > monotonic():
         return cached[1]
     guild_id = os.getenv("DISCORD_GUILD_ID", "")
-    member = _bot_get(f"/guilds/{guild_id}/members/{discord_id}")
+    path = f"/guilds/{guild_id}/members/{discord_id}"
+    member = _bot_get(path)
+    # A rate limit names its wait; one wait covers a burst of first loads
+    if member is not None and member.status_code == 429:
+        try:
+            wait = min(float(member.json()["retry_after"]), RETRY_WAIT_LIMIT)
+        except (KeyError, TypeError, ValueError):
+            wait = RETRY_WAIT_LIMIT
+        sleep(wait)
+        member = _bot_get(path)
     if member is not None and member.status_code == 404:
         # A guest logs in and sees the public pages; the routes of a player refuse it.
         role = "guest"
