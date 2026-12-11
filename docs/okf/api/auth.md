@@ -4,7 +4,7 @@ title: Authentication
 description: A bearer token is the admin token's JWT or a member's Discord session, both signed by the backend; the claims resolve the Discord id and the role once per request, and five guards build on them.
 resource: ../../../app/api/deps.py
 tags: [auth]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-27T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-11T09:15:00Z }
 sources:
   - id: deps
     resource: ../../../app/api/deps.py
@@ -71,7 +71,7 @@ A token of type `bnet_state` or `bnet_link` is no bearer: `require_login` admits
 
 # /me
 
-`GET /me` answers the account: `discord_id`, `name`, `avatar`, `role`, `actual_role`, `user` (the linked players row or null), `superadmin`, `organizer` (whether the account may create events, see [organizers](../concepts/roles-and-permissions.md#organizers)), `organizer_request` (`pending` while its request waits, else null), `signed_up`, `season_id`, `team`, `seats`, and `seasons` (every season that is not complete, newest first, each with its phase, switches, dates, and this account's roster and captain facts). The frontend keeps this answer for the session and reads its role from it. It also keeps the profile avatar at the one the session carries, the avatar Discord showed at sign-in. A local dev login carries no avatar, so its `name` is the player's, it rewrites no avatar, and `superadmin` is false.
+`GET /me` answers the account: `discord_id`, `name`, `avatar`, `role`, `actual_role`, `user` (the linked players row or null), `superadmin`, `organizer` (whether the account may create events, see [organizers](../concepts/roles-and-permissions.md#organizers)), `organizer_request` (`pending` while its request waits, else null), `signed_up`, `season_id`, `team`, `seats`, and `seasons` (every published GNL season that is not complete, newest first, each with its phase, switches, dates, and this account's roster and captain facts). The frontend keeps this answer for the session and reads its role from it. It also keeps the profile avatar at the one the session carries, the avatar Discord showed at sign-in. A local dev login carries no avatar, so its `name` is the player's, it rewrites no avatar, and `superadmin` is false.
 
 # View as
 

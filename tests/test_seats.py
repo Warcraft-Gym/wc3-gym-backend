@@ -18,7 +18,9 @@ from tests.test_player_session import (  # noqa: F401
 )
 
 
-def _add_season(name: str, *, complete: bool, seeded: dict[str, Any]) -> int:
+def _add_season(
+    name: str, *, complete: bool, seeded: dict[str, Any], published: bool = True
+) -> int:
     """A second season over the same teams. A complete one is played and closed."""
     from app.core.db import Session
     from app.models.base import ident
@@ -36,6 +38,7 @@ def _add_season(name: str, *, complete: bool, seeded: dict[str, Any]) -> int:
             series_per_round=1,
             start_date=date(2026, 3, 2),
             end_date=date(2026, 12, 31),
+            published=published,
         )
         season_id = ident(season)
         session.add_all(
@@ -226,6 +229,18 @@ def test_me_lists_every_running_season(
         } <= season.keys()
         assert season["scheduling_enabled"] is True
         assert season["checkin_days"] == 3
+
+
+def test_me_leaves_a_draft_season_out(
+    client: Client, seeded: dict[str, Any], p1: dict[str, str]
+) -> None:
+    """A draft is for an admin only, so no member reads it."""
+    draft = _add_season("Season draft", complete=False, seeded=seeded, published=False)
+
+    seasons = client.get("/me", headers=p1).json()["seasons"]
+
+    assert draft not in [season["id"] for season in seasons]
+    assert [season["id"] for season in seasons] == [seeded["season_id"]]
 
 
 def test_a_signup_lands_in_the_season_the_body_names(

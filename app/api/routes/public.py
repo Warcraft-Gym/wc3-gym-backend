@@ -272,12 +272,18 @@ def public_create_user(
         user_service.suggest_person(suggest_id, user.id)
 
     # Add to season if specified, on the race the form names
-    # A closed or non-open season takes the profile only; an admin may add them
+    # A started season, or signups off, takes the profile only; an admin may add them
     season_id = data.season_id or entry.get("season_id")
     closed: str | None = None
     if season_id:
-        season = season_service.get(int(season_id))
-        if season.phase == "open" and season.signups_open:
+        # None for a draft, another kind of event, a closed season or no event at all
+        season = season_service.signup_target(int(season_id))
+        if season is None:
+            closed = (
+                "No season is taking signups right now. Your profile is saved for"
+                " the next one."
+            )
+        elif season.phase == "open" and season.signups_open:
             season_service.add_user_signup(
                 int(season_id),
                 [user.id],

@@ -3,7 +3,8 @@
 Open until a series is scored or past its time, commenced from then on,
 overdue past the end date, complete once an admin closed it. A signup to a
 season that is not open saves the profile and answers closed; an admin adds
-the player, or does not.
+the player, or does not. Only a published GNL season no admin closed takes a
+signup at all.
 """
 
 from collections.abc import Callable
@@ -14,14 +15,27 @@ import pytest
 from httpx2 import Client
 
 from app.core.db import Session
+from app.models.base import ident
+from app.models.enums import EventKind
 from app.models.relationships import DBTeamSeasonCaptain, DBUserSeasonSignup
 from app.models.season import Season, SeasonPublic
+from app.models.user import User
+from app.services import discord_roles
 from app.services.maps import MapService
 from app.services.seasons import SeasonService
 from app.services.teams import TeamService
 from app.services.users import UserService
+from tests.seed import add_season
 from tests.test_fantasy_locks import schedule, score
 from tests.test_player_session import SIGNUP_BODY
+
+CLOSED = (
+    "Signups for Season 1 are closed. Your profile is saved, but you are not in"
+    " the season. An admin may add you; there is no guarantee."
+)
+NO_SEASON = (
+    "No season is taking signups right now. Your profile is saved for the next one."
+)
 
 
 @pytest.fixture
@@ -122,7 +136,7 @@ def test_a_signup_to_a_commenced_season_saves_the_profile_only(
     resp = client.post("/signup", json=SIGNUP_BODY, headers=headers)
     assert resp.status_code == 201, resp.text
     assert resp.json()["signup"] == "closed"
-    assert "no guarantee" in resp.json()["message"]
+    assert resp.json()["message"] == CLOSED
     with Session() as session:
         key = {"user_id": resp.json()["id"], "season_id": seeded["season_id"]}
         assert session.get(DBUserSeasonSignup, key) is None
@@ -162,6 +176,7 @@ def test_the_season_signups_open_flag_gates_the_season_not_the_profile(
     resp = client.post("/signup", json=SIGNUP_BODY | {"country": "SE"}, headers=headers)
     assert resp.status_code == 201, resp.text
     assert resp.json()["signup"] == "closed"
+    assert resp.json()["message"] == CLOSED
     assert client.get(f"/users/{resp.json()['id']}").json()["country"] == "SE"
     key = {"user_id": resp.json()["id"], "season_id": seeded["season_id"]}
     with Session() as session:
@@ -175,6 +190,49 @@ def test_the_season_signups_open_flag_gates_the_season_not_the_profile(
     assert client.get(f"/users/{resp.json()['id']}").json()["country"] == "NO"
     with Session() as session:
         assert session.get(DBUserSeasonSignup, key) is not None
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"name": "Draft season", "published": False},
+        {"name": "Spring cup", "kind": EventKind.cup},
+        {"name": "Done season", "closed_at": datetime(2026, 3, 5, tzinfo=UTC)},
+        None,
+    ],
+    ids=["draft", "cup", "closed", "missing"],
+)
+def test_a_signup_to_an_event_no_member_may_join_saves_the_profile_only(
+    client: Client,
+    seeded: dict[str, Any],
+    signup_ready: None,
+    member: Callable[..., dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    fields: dict[str, Any] | None,
+) -> None:
+    """A draft, another kind, a closed season or no event at all takes no signup."""
+    synced: list[list[int]] = []
+    monkeypatch.setattr(discord_roles, "sync", synced.append)
+    with Session.begin() as session:
+        target = (
+            ident(add_season(session, 2, series_per_round=1, **fields))
+            if fields
+            else seeded["season_id"] + 100
+        )
+
+    resp = client.post(
+        "/signup", json=SIGNUP_BODY | {"season_id": target}, headers=member("99")
+    )
+
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["signup"] == "closed"
+    assert resp.json()["message"] == NO_SEASON
+    user_id = resp.json()["id"]
+    with Session() as session:
+        assert session.get(User, user_id) is not None
+        key = {"user_id": user_id, "season_id": target}
+        assert session.get(DBUserSeasonSignup, key) is None
+    assert synced == [[user_id]]
 
 
 def test_the_season_answer_carries_the_flags_and_the_window() -> None:

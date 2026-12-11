@@ -135,7 +135,7 @@ class SeasonProgress(NamedTuple):
 
 
 class OpenSeason(NamedTuple):
-    """A season the /me answer lists: one no admin closed, with its phase."""
+    """A season the /me answer lists: a published one no admin closed, with its phase."""
 
     id: int
     name: str

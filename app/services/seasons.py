@@ -353,7 +353,7 @@ class SeasonService:
             return _publics(session, seasons)
 
     def open_seasons(self) -> list[OpenSeason]:
-        """Every GNL season no admin closed, newest first, with its phase.
+        """Every published GNL season no admin closed, newest first, with its phase.
 
         Only the close completes a season, so SQL drops the complete ones, and
         one grouped count gives the phase of the rest.
@@ -375,7 +375,9 @@ class SeasonService:
                     )
                 )
                 .where(
-                    col(Season.kind) == EventKind.gnl, col(Season.closed_at).is_(None)
+                    col(Season.kind) == EventKind.gnl,
+                    col(Season.published).is_(True),
+                    col(Season.closed_at).is_(None),
                 )
                 .order_by(col(Season.id).desc())
             ).all()
@@ -394,6 +396,10 @@ class SeasonService:
                 )
                 for season in seasons
             ]
+
+    def signup_target(self, season_id: int) -> OpenSeason | None:
+        """The season a signup may target by that id: one open_seasons lists, else None."""
+        return next((one for one in self.open_seasons() if one.id == season_id), None)
 
     def add_teams(self, season_id: int, team_ids: list[int]) -> SeasonPublic:
         with Session.begin() as session:

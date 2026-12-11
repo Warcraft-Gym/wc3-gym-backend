@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 
+* **Update**: `POST /signup` writes a season signup only into a published GNL season that no admin closed. A draft, another kind of event, a closed season or an id that names no event saves the profile and answers 201 with `signup: "closed"` and "No season is taking signups right now. Your profile is saved for the next one." `GET /me` lists only published GNL seasons in `seasons`. [GNL season](concepts/gnl-season.md) and [authentication](api/auth.md) state it.
 * **Update**: the tag check refuses a tag only when W3Champions answers 404 or `null`. When W3Champions gives no answer, `POST /signup` takes the signup unchecked and runs no stats sync, and `PUT /user-info` and `POST /users/me/tags` answer 503. [W3Champions](concepts/w3champions.md), [GNL season](concepts/gnl-season.md) and [user_battle_tag](data/tables/user_battle_tag.md) state it.
 
 ## 2026-12-10
