@@ -4,6 +4,7 @@ The session names the Discord account; the profile form and the dashboard
 never carry the identity themselves.
 """
 
+import logging
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from httpx2 import Client, Response
 
 from tests.seed import active
 from tests.test_discord_auth import SESSION, stub_login
+from tests.test_w3c_request import FakeResponse, answer, raise_timeout
 
 
 @pytest.fixture
@@ -164,6 +166,103 @@ def test_signup_refuses_an_unknown_time_zone(
 
     assert resp.status_code == 422, resp.text
     assert "Mars/Olympus" in resp.json()["error"]
+    assert client.get("/users").json() == []
+
+
+# The tag check: an unknown tag is refused, and no answer takes the signup unchecked
+
+
+def _open_season() -> int:
+    from app.core.db import Session
+    from app.models.season import Season
+
+    with Session.begin() as session:
+        season = Season(name="Open Season", series_per_round=2)
+        session.add(season)
+        session.flush()
+        assert season.id is not None
+        return season.id
+
+
+def _sync_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The user ids the post-signup stats sync ran for."""
+    from app.services.users import UserService
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        UserService,
+        "update_w3c_stats_by_id",
+        lambda self, user_id: calls.append(user_id),
+    )
+    return calls
+
+
+def _season_row(user_id: int, season_id: int) -> bool:
+    from app.core.db import Session
+    from app.models.relationships import DBUserSeasonSignup
+
+    with Session() as session:
+        key = {"user_id": user_id, "season_id": season_id}
+        return session.get(DBUserSeasonSignup, key) is not None
+
+
+def test_a_signup_goes_in_unchecked_when_w3champions_does_not_answer(
+    app: FastAPI,
+    client: Client,
+    member_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An outage must not refuse every signup with a message that blames the tag."""
+    raise_timeout(monkeypatch)
+    synced = _sync_calls(monkeypatch)
+    season_id = _open_season()
+
+    with caplog.at_level(logging.WARNING):
+        resp = client.post(
+            "/signup",
+            json=SIGNUP_BODY | {"season_id": season_id},
+            headers=member_headers,
+        )
+
+    assert resp.status_code == 201, resp.text
+    assert "signup" not in resp.json()
+    assert _row(resp.json()["id"])["battleTag"] == "P9#1234"
+    assert _season_row(resp.json()["id"], season_id)
+    assert synced == []
+    unchecked = [r for r in caplog.records if "P9#1234" in r.getMessage()]
+    assert [r.levelno for r in unchecked] == [logging.WARNING]
+
+
+def test_a_signup_whose_check_passed_runs_the_stats_sync(
+    app: FastAPI,
+    client: Client,
+    member_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer(monkeypatch, FakeResponse())
+    synced = _sync_calls(monkeypatch)
+
+    resp = client.post("/signup", json=SIGNUP_BODY, headers=member_headers)
+
+    assert resp.status_code == 201, resp.text
+    assert synced == [resp.json()["id"]]
+
+
+def test_a_signup_with_a_tag_w3champions_does_not_know_is_refused(
+    app: FastAPI,
+    client: Client,
+    member_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer(monkeypatch, FakeResponse(status_code=404))
+
+    resp = client.post("/signup", json=SIGNUP_BODY, headers=member_headers)
+
+    assert resp.status_code == 400, resp.text
+    assert resp.json() == {
+        "error": "BattleNet name 'P9#1234' is not valid - no W3Champions stats found"
+    }
     assert client.get("/users").json() == []
 
 

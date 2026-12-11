@@ -26,6 +26,7 @@ from app.models.w3c_ladder_match import W3CLadderMatch
 from app.services import merge
 from app.services.users import UserService
 from tests.test_battle_tag_reads import second_tag
+from tests.test_w3c_request import FakeResponse, answer, raise_timeout
 
 DAY = datetime(2026, 3, 1, tzinfo=UTC)
 
@@ -152,12 +153,29 @@ def test_a_tag_w3champions_does_not_know_answers_404(
     monkeypatch: pytest.MonkeyPatch,
     member: Callable[..., dict[str, str]],
 ) -> None:
-    monkeypatch.setattr(UserService, "validate_battle_tag", lambda self, tag: False)
+    answer(monkeypatch, FakeResponse(status_code=404))
 
     resp = client.post("/users/me/tags", json={"tag": "Nobody#1"}, headers=member())
 
     assert resp.status_code == 404
-    assert "Nobody#1" in resp.json()["error"]
+    assert resp.json() == {"error": "W3Champions does not know Nobody#1"}
+    assert len(tags_of(seeded["player_ids"][0])) == 1
+
+
+def test_a_tag_answers_503_when_w3champions_does_not_answer(
+    client: Client,
+    seeded: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    raise_timeout(monkeypatch)
+
+    resp = client.post("/users/me/tags", json={"tag": "Alt#7777"}, headers=member())
+
+    assert resp.status_code == 503
+    assert resp.json() == {
+        "error": "W3Champions is not answering. Try again in a few minutes."
+    }
     assert len(tags_of(seeded["player_ids"][0])) == 1
 
 

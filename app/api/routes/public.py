@@ -229,8 +229,16 @@ def public_create_user(
     # The route builds the model itself, so a rejected field is ours to answer
     user_create = _validated(UserCreate, user_payload)
 
-    # Validate BattleTag with W3Champions BEFORE creating/updating user
-    if not user_service.validate_battle_tag(user_payload["battleTag"]):
+    # A tag W3Champions does not know is refused; no answer takes it unchecked
+    try:
+        known = user_service.validate_battle_tag(user_payload["battleTag"])
+    except ApiError:
+        known = None
+        logger.warning(
+            f"W3Champions gave no answer; signup takes {user_payload['battleTag']}"
+            " unchecked"
+        )
+    if known is False:
         raise BadRequestError(
             f"BattleNet name '{user_payload['battleTag']}' is not valid"
             " - no W3Champions stats found"
@@ -283,12 +291,13 @@ def public_create_user(
                 " are not in the season. An admin may add you; there is no guarantee."
             )
 
-    # trigger W3C stats sync for the newly created/updated user (non-blocking)
-    try:
-        user_service.update_w3c_stats_by_id(user.id)
-        logger.info(f"W3C sync triggered for user {user.id} after signup")
-    except Exception as we:  # a refused sync must not fail the signup
-        logger.warning(f"W3C sync failed after signup for user {user.id}: {we}")
+    # The sync blocks the request; an unchecked tag waits for the daily job
+    if known:
+        try:
+            user_service.update_w3c_stats_by_id(user.id)
+            logger.info(f"W3C sync triggered for user {user.id} after signup")
+        except Exception as we:  # a refused sync must not fail the signup
+            logger.warning(f"W3C sync failed after signup for user {user.id}: {we}")
 
     # The account is new to the guild's eyes; give it the roles it earns
     discord_roles.sync([user.id])

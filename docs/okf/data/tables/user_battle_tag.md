@@ -4,7 +4,7 @@ title: user_battle_tag
 description: One battle tag a person has played under; a tag names at most one person, and each person has at most one active tag.
 resource: ../../../../app/models/user_battle_tag.py
 tags: [auth, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-09-24T13:20:36Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-12T01:34:45Z }
 verified: { by: process:test_okf, at: 2026-09-24T10:21:07Z }
 sources:
   - id: model
@@ -64,7 +64,7 @@ A member manages their own tags; the session names the person. Each route answer
 
 | Route | Does |
 |---|---|
-| `POST /users/me/tags` `{tag}` | Adds a tag the member also played as. W3Champions must know it, or 404. A new tag gets a row with source `claim`, unverified, active only when the member has no active tag. A tag an earlier player (a person with no login) holds joins that whole player to the member at once, unverified, by a merge; a merge stop answers 409. A tag another login holds answers 409 `{"error": "<tag> belongs to another player. Ask an admin to move it."}`. |
+| `POST /users/me/tags` `{tag}` | Adds a tag the member also played as. W3Champions must know it, or 404; when W3Champions gives no answer, 503 and nothing changes. A new tag gets a row with source `claim`, unverified, active only when the member has no active tag. A tag an earlier player (a person with no login) holds joins that whole player to the member at once, unverified, by a merge; a merge stop answers 409. A tag another login holds answers 409 `{"error": "<tag> belongs to another player. Ask an admin to move it."}`. |
 | `PUT /users/me/tags/{tag_id}/active` | Makes one of the member's rows active; `battleTag` in the user read follows. |
 | `DELETE /users/me/tags/{tag_id}` | Removes an unverified, inactive row of the member, the [w3c_ladder_matches](w3c_ladder_matches.md) stamped with it and the member's [ladder_sync](ladder_sync.md) rows. The active or a verified row answers 409. |
 | `POST /users/{id}/tags/{tag_id}/move` `{to_user_id}` | Admin. Moves the row to another person with source `admin`, unverified, and answers that person. Only the player's own Battle.net sign-in verifies a tag. |

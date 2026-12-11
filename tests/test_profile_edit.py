@@ -1,6 +1,6 @@
 """PUT /user-info: a member edits their own profile, and only their own.
 
-The battle tag is validated.
+The battle tag is checked with W3Champions; no answer from it is a 503.
 """
 
 from typing import Any
@@ -12,6 +12,7 @@ from httpx2 import Client
 
 from app.services.users import UserService
 from tests.test_discord_auth import SESSION, stub_login
+from tests.test_w3c_request import FakeResponse, answer, raise_timeout
 
 
 @pytest.fixture
@@ -43,14 +44,34 @@ def test_a_member_edits_their_own_profile(
 
 
 def test_a_bad_battle_tag_is_refused(
-    client: Client,
-    seeded: dict[str, Any],
-    member: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    client: Client, seeded: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(UserService, "validate_battle_tag", lambda self, tag: False)
-    resp = client.put("/user-info", json={"battleTag": "No#0000"}, headers=member)
+    answer(monkeypatch, FakeResponse(status_code=404))
+    stub_login(monkeypatch, account={"id": "1", "username": "p1", "avatar": None})
+
+    resp = client.put("/user-info", json={"battleTag": "No#0000"}, headers=SESSION)
+
     assert resp.status_code == 400, resp.text
+    assert resp.json() == {
+        "error": "BattleNet name 'No#0000' is not valid - no W3Champions stats found"
+    }
+
+
+def test_a_tag_edit_answers_503_when_w3champions_does_not_answer(
+    client: Client, seeded: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The member is told to try again; the tag is neither refused nor saved."""
+    raise_timeout(monkeypatch)
+    stub_login(monkeypatch, account={"id": "1", "username": "p1", "avatar": None})
+    before = client.get("/users/1").json()["battleTag"]
+
+    resp = client.put("/user-info", json={"battleTag": "New#2222"}, headers=SESSION)
+
+    assert resp.status_code == 503, resp.text
+    assert resp.json() == {
+        "error": "W3Champions is not answering. Try again in a few minutes."
+    }
+    assert client.get("/users/1").json()["battleTag"] == before
 
 
 def test_an_empty_body_is_refused(
