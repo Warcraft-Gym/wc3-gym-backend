@@ -1594,6 +1594,102 @@ def test_an_added_result_lands_before_the_series_on_the_table(
     ] == [third, first]
 
 
+def friendly(
+    client: Client, headers: dict[str, str], night_id: int, winner: int, loser: int
+) -> dict[str, Any]:
+    """Add a played game that is not for the crown."""
+    resp = client.post(
+        f"/koth/nights/{night_id}/results",
+        json={"winner_id": winner, "loser_id": loser, "friendly": True},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def test_a_friendly_moves_no_crown_and_earns_no_place(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    """A friendly on an empty throne crowns nobody, a king who loses one keeps
+    the crown, and a player who only played friendlies takes no award."""
+    night = open_night(client, auth_headers)
+    top = bracket_ids(night)[0]
+    guest = enrol("Fun#1", 1700, Race.HU)
+    side = place_user(client, auth_headers, night, guest, top)
+    king = place(client, auth_headers, night, "Fun#2", 1700, top)
+    rival = place(client, auth_headers, night, "Fun#3", 1700, top)
+
+    empty = friendly(client, auth_headers, night["id"], side, king)
+    assert crowned(empty, top) is None
+    assert only(empty, top)["played"][0]["throne"] == "none"
+    assert only(empty, top)["played"][0]["friendly"] is True
+
+    play(client, auth_headers, night["id"], king, rival)
+    beaten = friendly(client, auth_headers, night["id"], side, king)
+    assert crowned(beaten, top) == king
+
+    closed = client.post(f"/koth/nights/{night['id']}/close", headers=auth_headers)
+    assert closed.status_code == 200, closed.text
+    assert [place for _, place, _ in awarded(night["id"])] == [1, 2]
+    assert guest not in [user for user, _, _ in awarded(night["id"])]
+
+
+def test_turning_a_friendly_around_keeps_it_friendly_and_the_line(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    night = open_night(client, auth_headers)
+    top = bracket_ids(night)[0]
+    king = place(client, auth_headers, night, "Turn#1", 1700, top)
+    rival = place(client, auth_headers, night, "Turn#2", 1700, top)
+    third = place(client, auth_headers, night, "Turn#3", 1700, top)
+    play(client, auth_headers, night["id"], king, rival)
+    added = friendly(client, auth_headers, night["id"], third, king)
+    before = line_of(added, top)
+
+    turned = client.put(
+        f"/koth/nights/{night['id']}/series/{only(added, top)['played'][0]['series_id']}/result",
+        json={"winner": 2},
+        headers=auth_headers,
+    )
+
+    assert turned.status_code == 200, turned.text
+    newest = only(turned.json(), top)["played"][0]
+    assert newest["friendly"] is True
+    assert newest["winner"]["entrant_id"] == king
+    assert crowned(turned.json(), top) == king
+    assert line_of(turned.json(), top) == before
+
+
+def test_a_friendly_between_two_brackets_is_the_nights_and_crowns_nobody(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    night = open_night(client, auth_headers)
+    top, middle = bracket_ids(night)[0], bracket_ids(night)[1]
+    first = place(client, auth_headers, night, "Across#1", 1700, top)
+    other = place(client, auth_headers, night, "Across#2", 1500, middle)
+
+    added = friendly(client, auth_headers, night["id"], first, other)
+
+    assert [row["winner"]["entrant_id"] for row in added["friendlies"]] == [first]
+    assert added["friendlies"][0]["friendly"] is True
+    assert all(not row["played"] for row in added["brackets"])
+    assert crowned(added, top) is None and crowned(added, middle) is None
+    series_id = added["friendlies"][0]["series_id"]
+    turned = client.put(
+        f"/koth/nights/{night['id']}/series/{series_id}/result",
+        json={"winner": 2},
+        headers=auth_headers,
+    )
+    assert turned.status_code == 200, turned.text
+    assert turned.json()["friendlies"][0]["winner"]["entrant_id"] == other
+    assert crowned(turned.json(), middle) is None
+    gone = client.delete(
+        f"/koth/nights/{night['id']}/series/{series_id}", headers=auth_headers
+    )
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["friendlies"] == []
+
+
 def test_an_added_result_takes_two_rows_of_one_bracket(
     client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
 ) -> None:
