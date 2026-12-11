@@ -2,7 +2,7 @@ import logging
 from collections.abc import Sequence
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import joinedload, load_only, noload, selectinload
@@ -581,9 +581,10 @@ class SeasonService:
         user_ids: list[int],
         race: str,
         played_as: str | None = None,
+        update_race: bool = False,
     ) -> SeasonPublic:
-        """Sign these users up, all on the race the caller names. played_as is
-        the tag a member typed; a signup already stored keeps its own."""
+        """Sign these users up, all on the race the caller names. played_as is the tag
+        a member typed; a stored signup keeps its own, and its race unless update_race."""
         with Session.begin() as session:
             season = session.get(Season, season_id)
             if not season:
@@ -606,6 +607,13 @@ class SeasonService:
                         )
                 except IntegrityError:
                     logger.debug(f"User {user_id} is already signed up to {season_id}")
+                    if update_race:
+                        session.execute(
+                            update(DBUserSeasonSignup)
+                            .where(col(DBUserSeasonSignup.season_id) == season_id)
+                            .where(col(DBUserSeasonSignup.user_id) == user_id)
+                            .values(race=signup_race)
+                        )
             session.flush()
             return _answer(session, season_id)
 

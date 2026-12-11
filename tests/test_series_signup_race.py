@@ -125,6 +125,72 @@ def test_the_public_signup_stores_the_signup_race(
         assert signup.race == Race.NE
 
 
+@pytest.fixture
+def signup_open(league: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The W3Champions calls answer without the network, and the season is open."""
+    from app.services.users import UserService
+
+    monkeypatch.setattr(UserService, "validate_battle_tag", lambda self, tag: True)
+    monkeypatch.setattr(UserService, "update_w3c_stats_by_id", lambda self, uid: None)
+    with Session.begin() as session:
+        for series in session.scalars(select(Series)):
+            series.player1_score = series.player2_score = series.date_time = None
+
+
+def stored_signup(user_id: int, season_id: int) -> DBUserSeasonSignup:
+    with Session() as session:
+        key = {"user_id": user_id, "season_id": season_id}
+        return session.get_one(DBUserSeasonSignup, key)
+
+
+def test_a_repeat_signup_to_an_open_season_updates_the_signup_race(
+    client: Client,
+    league: dict[str, Any],
+    signup_open: None,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    """The signup race follows the form while the season is open. played_as
+    keeps its stored value, and the same race again changes nothing."""
+    headers = member("99")
+    body = {"name": "P9", "battleTag": "P9#1234", "race": "NE"}
+    resp = client.post("/signup", json=body, headers=headers)
+    assert resp.status_code == 201, resp.text
+    user_id = resp.json()["id"]
+    with Session.begin() as session:
+        key = {"user_id": user_id, "season_id": league["season_id"]}
+        session.get_one(DBUserSeasonSignup, key).played_as = "P9#5678"
+
+    for race in ("OC", "OC"):
+        resp = client.post("/signup", json=body | {"race": race}, headers=headers)
+        assert resp.status_code == 201, resp.text
+        assert "signup" not in resp.json()
+        assert resp.json()["race"] == race
+        signup = stored_signup(user_id, league["season_id"])
+        assert (signup.race, signup.played_as) == (Race.OC, "P9#5678")
+
+
+def test_a_repeat_signup_to_a_started_season_keeps_the_signup_race(
+    client: Client,
+    league: dict[str, Any],
+    signup_open: None,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    """Once a series is played the form saves the profile only."""
+    from tests.test_fantasy_locks import score
+
+    headers = member("99")
+    body = {"name": "P9", "battleTag": "P9#1234", "race": "NE"}
+    resp = client.post("/signup", json=body, headers=headers)
+    assert resp.status_code == 201, resp.text
+    score(league["series_played_id"], 2, 0)
+
+    resp = client.post("/signup", json=body | {"race": "OC"}, headers=headers)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["signup"] == "closed"
+    assert resp.json()["race"] == "OC"
+    assert stored_signup(resp.json()["id"], league["season_id"]).race == Race.NE
+
+
 def test_a_series_list_carries_the_signup_race(
     client: Client, league: dict[str, Any]
 ) -> None:
