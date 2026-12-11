@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-11
+
+* **Update**: the tag check refuses a tag only when W3Champions answers 404 or `null`. When W3Champions gives no answer, `POST /signup` takes the signup unchecked and runs no stats sync, and `PUT /user-info` and `POST /users/me/tags` answer 503. [W3Champions](concepts/w3champions.md), [GNL season](concepts/gnl-season.md) and [user_battle_tag](data/tables/user_battle_tag.md) state it.
+
 ## 2026-12-10
 
 * **Update**: the daily digest leaves the plan fee out of Vercel usage by its service name, and on any plan but Hobby it shows the last 30 days against the Hobby limits below the credit, in place of the button that posted them. [Scheduled jobs](api/jobs.md) states it.

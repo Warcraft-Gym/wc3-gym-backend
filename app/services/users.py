@@ -68,6 +68,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# What a member reads when W3Champions gives no answer to the tag check
+W3C_SILENT = "W3Champions is not answering. Try again in a few minutes."
+
 # Threads that call w3champions at once. The work is network wait, so four
 # of them cost no CPU and keep a team of 18 players under five seconds.
 W3C_SYNC_WORKERS = 4
@@ -570,16 +573,12 @@ class UserService:
         return self.get(str(into_user_id))
 
     def validate_battle_tag(self, battle_tag: str) -> bool:
-        """
-        Validate that a BattleTag exists on W3Champions without persisting anything.
-        Returns True if player exists, False otherwise.
-        """
+        """Whether W3Champions knows the tag; no answer from it raises ApiError 503."""
         w3c_service = W3CService(settings_app_service=self.settings_app_service)
         try:
             return w3c_service.validate_player(battle_tag)
-        except Exception as e:
-            logger.debug(f"BattleTag validation failed for {battle_tag}: {e!s}")
-            return False
+        except ExternalServiceError as e:
+            raise ApiError(503, {"error": W3C_SILENT}) from e
 
     def update_w3c_stats(
         self, user: UserReduced, timeout: float = REQUEST_TIMEOUT

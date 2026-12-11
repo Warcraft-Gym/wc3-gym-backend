@@ -4,7 +4,7 @@ title: GNL season
 description: Six drafted teams, five weekly rounds, one fixture per team pairing with captain-drafted series, and a phase that is derived on every read and ends on the admin's close.
 resource: ../../../app/models/season.py
 tags: [events]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-16T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-11T12:00:00Z }
 sources:
   - id: season-model
     resource: ../../../app/models/season.py
@@ -73,7 +73,7 @@ The `settings` row `current_gnl_season` names the season the captain check, the 
 
 # Signups and the draft
 
-A member signs up through `POST /signup` with a race and an MMR. The signup row carries `race`, `draft_position` (a hand-set place; null means sort by MMR), `draft_excluded` and `fantasy_tier`; `fantasy_tier_pinned` on the answer is derived from the tier and the season's apply date, never stored. See [user_season_signup](../data/tables/user_season_signup.md). A hand correction to the draft order is a position, never an adjusted MMR. See [the decision](../decisions/draft-order-rerank.md).
+A member signs up through `POST /signup` with a race and an MMR. A tag W3Champions does not know is refused; when W3Champions gives no answer the signup goes in unchecked. See [the tag check](w3champions.md#the-tag-check). The signup row carries `race`, `draft_position` (a hand-set place; null means sort by MMR), `draft_excluded` and `fantasy_tier`; `fantasy_tier_pinned` on the answer is derived from the tier and the season's apply date, never stored. See [user_season_signup](../data/tables/user_season_signup.md). A hand correction to the draft order is a position, never an adjusted MMR. See [the decision](../decisions/draft-order-rerank.md).
 
 # The round draft
 

@@ -7,25 +7,34 @@ share one connection pool, so the patch here is on the session class.
 
 A refusal for rate is its own error: the sync stops instead of reporting
 every player as broken.
+
+The player check answers no only when W3Champions answered and does not know
+the tag. No answer is an error, so a caller never blames the tag for it.
 """
 
 import pytest
 import requests
 
-from app.core.exceptions import W3CThrottledError
+from app.core.exceptions import ExternalServiceError, W3CThrottledError
 from app.services.w3c import REQUEST_TIMEOUT, W3CService
+
+PLAYER = {"battleTag": "P1#1234"}
 
 
 class FakeResponse:
     def __init__(
-        self, status_code: int = 200, headers: dict[str, str] | None = None
+        self,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        body: dict[str, str] | None = PLAYER,
     ) -> None:
         self.status_code = status_code
         self.headers = headers or {}
         self.text = "refused"
+        self.body = body
 
-    def json(self) -> dict[str, str]:
-        return {"battleTag": "P1#1234"}
+    def json(self) -> dict[str, str] | None:
+        return self.body
 
 
 def answer(
@@ -73,14 +82,59 @@ def test_a_timeout_fails_like_any_other_network_error(
         W3CService().send_request(url="https://example.test/p")
 
 
-def test_the_player_check_answers_false_on_a_timeout(
+def test_the_player_check_raises_on_a_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Signup calls this. A hung w3champions must not hang the signup."""
+    """Signup calls this. A hung w3champions is no answer, never an unknown tag."""
     raise_timeout(monkeypatch)
     monkeypatch.setenv("W3C_URL", "https://example.test/api/players")
 
+    with pytest.raises(ExternalServiceError, match="read timed out"):
+        W3CService().validate_player("P1#1234")
+
+
+def test_the_player_check_answers_true_for_a_known_player(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer(monkeypatch, FakeResponse())
+
+    assert W3CService().validate_player("P1#1234") is True
+
+
+@pytest.mark.parametrize(
+    "response",
+    [FakeResponse(status_code=404), FakeResponse(body=None)],
+    ids=["404", "null"],
+)
+def test_the_player_check_answers_false_for_a_tag_w3champions_does_not_know(
+    monkeypatch: pytest.MonkeyPatch, response: FakeResponse
+) -> None:
+    answer(monkeypatch, response)
+
     assert W3CService().validate_player("P1#1234") is False
+
+
+@pytest.mark.parametrize(
+    "status,refusal",
+    [(500, ExternalServiceError), (429, W3CThrottledError)],
+)
+def test_the_player_check_raises_when_w3champions_gives_no_answer(
+    monkeypatch: pytest.MonkeyPatch, status: int, refusal: type[Exception]
+) -> None:
+    answer(monkeypatch, FakeResponse(status_code=status))
+
+    with pytest.raises(refusal):
+        W3CService().validate_player("P1#1234")
+
+
+def test_a_404_stays_an_ordinary_failure_for_every_other_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the player check reads a 404 as an answer."""
+    answer(monkeypatch, FakeResponse(status_code=404))
+
+    with pytest.raises(ExternalServiceError, match="status code 404"):
+        W3CService().send_request(url="https://example.test/p")
 
 
 @pytest.mark.parametrize(

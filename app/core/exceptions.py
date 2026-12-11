@@ -30,3 +30,7 @@ class W3CThrottledError(ExternalServiceError):
 
     # The matches and the finished seasons the refused call had already read
     fetched: tuple[list[Any], dict[int, bool]] | None = None
+
+
+class W3CNotFoundError(ExternalServiceError):
+    """W3Champions answered 404 for the path asked. The API answers 502."""

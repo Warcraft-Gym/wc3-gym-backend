@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from app.core.exceptions import ExternalServiceError, NotFoundError, W3CThrottledError
+from app.core.exceptions import (
+    ExternalServiceError,
+    NotFoundError,
+    W3CNotFoundError,
+    W3CThrottledError,
+)
 from app.models.enums import Race
 from app.models.w3c_ladder_match import W3CLadderMatchCreate
 from app.models.w3c_stats import W3CStatsCreate
@@ -93,20 +98,15 @@ class W3CService:
         return int(season) if season else self.latest_season()
 
     def validate_player(self, bnet_name: str) -> bool:
-        """
-        Validate that a player exists on W3Champions.
-        Uses the /players endpoint which is simpler and doesn't require season info.
-        Returns True if player exists, False otherwise.
-        """
+        """Whether W3Champions knows the player: a 404 or a null body is no.
+        No usable answer (a timeout, a 5xx, a throttle) raises ExternalServiceError."""
         try:
             result = self.send_request(
                 url=f"{self.base_url()}/players/{urllib.parse.quote(bnet_name)}",
             )
-            # If we get a successful response, the player exists
-            return result is not None
-        except Exception as e:
-            logger.debug(f"Player validation failed for {bnet_name}: {e!s}")
+        except W3CNotFoundError:
             return False
+        return result is not None
 
     def participated_seasons(self, bnet_name: str) -> list[int]:
         """The W3C seasons the player took part in on the main gateway."""
@@ -327,7 +327,13 @@ class W3CService:
                     return response.json()  # Parse JSON response
                 except ValueError:
                     raise ExternalServiceError(response.text)
-            raise ExternalServiceError(
+            # A 404 is an answer the player check reads; every other caller sees a failure
+            failure = (
+                W3CNotFoundError
+                if response.status_code == 404
+                else ExternalServiceError
+            )
+            raise failure(
                 f"Request failed with status code {response.status_code}: {response.text}"
             )
 
