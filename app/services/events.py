@@ -180,6 +180,7 @@ _MEMBER_COLUMNS = load_only(
 
 # A player's own signup to a team cup, which takes a team instead
 TEAM_CUP_SIGNUP = "This cup signs teams up; sign a team up"
+VERIFY_TO_ENTER = 'Verify your battle tag with Battle.net before you sign up: "Verify with Battle.net" on your profile.'
 
 # How many minutes before it starts a cup that names no window opens its check-in
 CUP_CHECKIN_MINUTES = 120
@@ -903,11 +904,17 @@ class EventService:
                 # a team cup enters teams: its captain signs one up with its players
                 if event.kind is EventKind.cup and event.team_size:
                     raise BadRequestError(TEAM_CUP_SIGNUP)
+                user = _signup_user(session, event, data, claims)
+                # a player's own cup entry needs a tag Battle.net verified; a tag
+                # typed on an event open to anyone names no login
+                typed = event.signup_policy is SignupPolicy.anyone and data.battle_tag
+                if event.kind is EventKind.cup and not typed:
+                    _hold_verified(session, ident(user), own=True)
                 row = _enter(
                     session,
                     event,
                     data,
-                    user_id=ident(_signup_user(session, event, data, claims)),
+                    user_id=ident(user),
                     may_wait=event.kind is EventKind.cup,
                 )
             entrant_id = ident(row)
@@ -3281,11 +3288,14 @@ def _refresh_for(
             cup_ladder.want(target[0])
 
 
-def _hold_verified(session: OrmSession, user_id: int) -> None:
-    """Refuse a player whose active battle tag Battle.net has not verified, on
-    an event that takes verified players only; a self signup and a hand-add alike."""
+def _hold_verified(session: OrmSession, user_id: int, own: bool = False) -> None:
+    """Refuse a player whose active battle tag Battle.net has not verified: on
+    an event that takes verified players only, a self signup and a hand-add
+    alike; on any cup, the player's `own` entry."""
     tag = active_row(session, user_id)
     if tag is None or tag.bnet_account_id is None:
+        if own:
+            raise BadRequestError(VERIFY_TO_ENTER)
         user = session.get(User, user_id)
         name = user.name if user is not None else "This player"
         raise BadRequestError(

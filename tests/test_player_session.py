@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from httpx2 import Client, Response
 
+from app.core.security import create_access_token
 from tests.seed import active
 from tests.test_discord_auth import SESSION, stub_login
 
@@ -25,7 +26,13 @@ def w3c_free(monkeypatch: pytest.MonkeyPatch, app: FastAPI) -> None:
     )
 
 
-SIGNUP_BODY = {"name": "P9", "battleTag": "P9#1234", "race": "HU", "country": "DE"}
+def link(tag: str, account: str | None = None) -> str:
+    """A Battle.net link token for the tag, as the callback signs one; it
+    outlasts a whole test run."""
+    return create_access_token(f"{account or 'acc-' + tag}|{tag}", 600, "bnet_link")
+
+
+SIGNUP_BODY = {"bnet_token": link("P9#1234"), "race": "HU", "country": "DE"}
 
 
 def member_session(
@@ -72,13 +79,14 @@ def test_a_re_signup_keeps_the_fields_the_form_leaves_out(
 
     resp = client.post(
         "/signup",
-        json=SIGNUP_BODY | {"name": "P1", "battleTag": "P1#1111", "country": "SE"},
+        json=SIGNUP_BODY | {"bnet_token": link("P1#1111"), "country": "SE"},
         headers=member_headers,
     )
 
     assert resp.status_code == 201, resp.text
     assert resp.json()["mmr"] == 1500
     assert resp.json()["country"] == "SE"
+    assert resp.json()["name"] == "P1"
 
 
 def test_player_series_on_a_session_reads_the_current_season(
@@ -167,10 +175,11 @@ def test_signup_refuses_an_unknown_time_zone(
     assert client.get("/users").json() == []
 
 
-# Which player row a member signup writes. The login's own row first. A tag no
-# login holds is claimed by the login that types it exactly; a tag another
-# login holds is refused. A row that holds only the login's Discord name is a
-# guess an admin confirms, so it is refused.
+# Which player row a member signup writes. The login's own row first. Else the
+# earlier player with no login who holds the verified tag becomes the login's
+# and keeps their name; else a new row named after the tag. The verify moves,
+# joins or refuses as a Battle.net link does. A row that holds only the
+# login's Discord name is a guess, so it becomes a suggestion.
 
 
 def _player(name: str, tag: str, discord_id: str = "", discord_tag: str = "") -> int:
@@ -214,11 +223,25 @@ def _signup(
     tag: str,
     discord_id: str = "1",
     name: str = "p1",
+    account: str | None = None,
 ) -> Response:
     headers = member_session(monkeypatch, discord_id=discord_id, name=name)
     return client.post(
-        "/signup", json=SIGNUP_BODY | {"battleTag": tag}, headers=headers
+        "/signup",
+        json=SIGNUP_BODY | {"bnet_token": link(tag, account)},
+        headers=headers,
     )
+
+
+def _logins() -> list[str | None]:
+    from sqlalchemy import select
+    from sqlmodel import col
+
+    from app.core.db import Session
+    from app.models.user import User
+
+    with Session() as session:
+        return list(session.scalars(select(col(User.discordId))).all())
 
 
 def test_a_tag_no_login_holds_is_claimed(
@@ -227,10 +250,11 @@ def test_a_tag_no_login_holds_is_claimed(
     """A KOTH entrant signs up for the league with the same tag: one player."""
     koth = _player("X", "X#1234")
 
-    resp = _signup(client, monkeypatch, "x#1234")
+    resp = _signup(client, monkeypatch, "X#1234")
 
     assert resp.status_code == 201, resp.text
     assert resp.json()["id"] == koth
+    assert resp.json()["name"] == "X"
     assert _row(koth)["discordId"] == "1"
 
 
@@ -249,21 +273,24 @@ def test_a_history_stand_in_counts_as_no_login(
     assert _row(earlier)["discordId"] == "1"
 
 
-def test_a_tag_another_login_holds_is_refused(
+def test_a_tag_another_login_holds_unverified_moves_to_the_verified_login(
     app: FastAPI, client: Client, w3c_free: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Battle.net proves the account, so the tag leaves the login that only typed it."""
     held = _player("Owner", "X#1234", discord_id="777", discord_tag="owner")
 
     resp = _signup(client, monkeypatch, "X#1234")
 
-    assert resp.status_code == 409, resp.text
-    assert "X#1234" in resp.json()["error"]
-    assert _row(held)["discordId"] == "777"
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["id"] != held
+    assert resp.json()["battleTag"] == "X#1234"
+    assert _row(held) == {"discordId": "777", "discordTag": "owner", "battleTag": None}
 
 
-def test_a_second_login_typing_a_claimed_tag_is_refused(
+def test_a_refused_verify_leaves_no_row(
     app: FastAPI, client: Client, w3c_free: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A second login with the same Battle.net account is refused, and nothing is written."""
     earlier = _player("X", "X#1234")
     assert _signup(client, monkeypatch, "X#1234").status_code == 201
 
@@ -271,6 +298,33 @@ def test_a_second_login_typing_a_claimed_tag_is_refused(
 
     assert resp.status_code == 409, resp.text
     assert _row(earlier)["discordId"] == "1"
+    assert "2" not in _logins()
+
+
+def test_no_link_and_no_row_is_refused(
+    app: FastAPI, client: Client, w3c_free: None, member_headers: dict[str, str]
+) -> None:
+    body = {key: value for key, value in SIGNUP_BODY.items() if key != "bnet_token"}
+
+    resp = client.post("/signup", json=body, headers=member_headers)
+
+    assert resp.status_code == 400, resp.text
+    assert "Battle.net" in resp.json()["error"]
+    assert _logins() == []
+
+
+def test_an_expired_link_is_refused(
+    app: FastAPI, client: Client, w3c_free: None, member_headers: dict[str, str]
+) -> None:
+    expired = create_access_token("acc-1|P9#1234", -1, "bnet_link")
+
+    resp = client.post(
+        "/signup", json=SIGNUP_BODY | {"bnet_token": expired}, headers=member_headers
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert resp.json() == {"error": "The Battle.net link expired. Try again."}
+    assert _logins() == []
 
 
 def test_a_row_holding_only_the_discord_name_becomes_a_suggestion(
@@ -312,7 +366,7 @@ def test_a_namesake_with_a_login_is_left_alone(
 def test_an_own_row_typing_an_earlier_players_tag_joins_that_player(
     app: FastAPI, client: Client, w3c_free: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Typing a tag is a claim: the earlier player joins the login, unverified."""
+    """A verified tag brings the earlier player who held it; the name stays."""
     me = _player("Me", "Me#5555", discord_id="1", discord_tag="p1")
     earlier = _player("Old me", "OldMe#6666")
 
@@ -321,6 +375,7 @@ def test_an_own_row_typing_an_earlier_players_tag_joins_that_player(
     assert resp.status_code == 201, resp.text
     assert resp.json()["id"] == me
     assert resp.json()["battleTag"] == "OldMe#6666"
+    assert resp.json()["name"] == "Me"
     from app.core.db import Session
     from app.models.user import User
 
@@ -334,8 +389,15 @@ def test_nothing_matching_makes_a_new_player(
     resp = _signup(client, monkeypatch, "Fresh#7777")
 
     assert resp.status_code == 201, resp.text
-    assert _row(resp.json()["id"])["discordId"] == "1"
-    assert _row(resp.json()["id"])["discordTag"] == "p1"
+    assert resp.json()["name"] == "Fresh"
+    assert _row(resp.json()["id"]) == {
+        "discordId": "1",
+        "discordTag": "p1",
+        "battleTag": "Fresh#7777",
+    }
+    assert [(t["tag"], t["verified"], t["active"]) for t in resp.json()["tags"]] == [
+        ("Fresh#7777", True, True)
+    ]
 
 
 def test_a_discord_name_matches_without_case(

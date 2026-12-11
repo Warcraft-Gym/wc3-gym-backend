@@ -26,11 +26,14 @@ from app.api.deps import (
     require_login,
     require_member,
 )
+from app.api.routes.battlenet import LINK_EXPIRED, read_link
 from app.core.db import Session, rel
 from app.core.exceptions import ApiError, BadRequestError, NotFoundError
+from app.core.fantasy import race_value
 from app.core.ordering import SortOrder
 from app.core.query import QueryUtil
 from app.core.security import is_admin
+from app.models.enums import Race
 from app.models.fantasy_bet import (
     FantasyBet,
     FantasyBetCreate,
@@ -207,80 +210,71 @@ def public_create_user(
     entry: Identity,
     data: PublicSignupWrite | None = None,
 ) -> dict[str, Any]:
-    """Create user and optionally assign to season for the signed-in Discord member."""
+    """The signed-in member's own profile, and their signup to a season.
+
+    A login with no row makes one from a Battle.net link, which names the
+    player and verifies the tag. A season takes only a player whose main tag
+    Battle.net verified; a closed season takes the profile alone.
+    """
     data = data or PublicSignupWrite()
-
-    # Build user payload. Force discord fields from the identity to avoid spoofing.
-    user_payload: dict[str, Any] = {
-        "name": data.name,
-        "battleTag": data.battleTag,
-        "discordId": entry.get("discord_id"),
-        "discordTag": entry.get("discord_tag"),
-        "race": data.race,
-        "mmr": data.mmr,
-        "country": data.country,
-        "timezone": data.timezone,
-    }
-
-    # Basic validation
-    if not user_payload["name"] or not user_payload["battleTag"]:
-        raise BadRequestError("missing user fields")
-
+    discord_id = str(entry.get("discord_id"))
+    # Only the fields the form sent: an omitted one, such as mmr, keeps its value
+    fields = data.model_dump(exclude_unset=True, exclude={"season_id", "bnet_token"})
     # The route builds the model itself, so a rejected field is ours to answer
-    user_create = _validated(UserCreate, user_payload)
+    profile = _validated(UserUpdate, fields)
 
-    # Validate BattleTag with W3Champions BEFORE creating/updating user
-    if not user_service.validate_battle_tag(user_payload["battleTag"]):
+    if data.bnet_token:
+        link = read_link(data.bnet_token)
+        if link is None:
+            raise ApiError(400, {"error": LINK_EXPIRED})
+        user_service.verified_row(discord_id, *link, profile.race)
+    row_id = user_service.id_by_discord_id(discord_id)
+    if row_id is None:
         raise BadRequestError(
-            f"BattleNet name '{user_payload['battleTag']}' is not valid"
-            " - no W3Champions stats found"
+            "Verify your battle tag with Battle.net to create your profile."
         )
 
-    # The login's own row, a row whose tag no login holds, or a new one
-    row_id, name_free, suggest_id = user_service.signup_match(
-        str(entry.get("discord_id")),
-        str(entry.get("discord_tag")),
-        str(user_payload["battleTag"]),
+    # A closed or non-open season takes the profile only; an admin may add them
+    named = data.season_id or entry.get("season_id")
+    season_id = int(named) if named else None
+    season = season_service.get(season_id) if season_id else None
+    enters = season is not None and season.phase == "open" and season.signups_open
+    played_as = user_service.verified_tag(row_id)
+    if enters and played_as is None:
+        raise ApiError(
+            403,
+            {"error": "Verify your battle tag with Battle.net before you sign up."},
+        )
+
+    name_free, suggest_id = user_service.discord_name_match(
+        row_id, str(entry.get("discord_tag"))
     )
-    discord_tag = entry.get("discord_tag") if name_free else ""
-    if row_id is not None:
-        # Only the fields the form sent: an omitted one, such as mmr, keeps its value
-        user = user_service.update(
-            row_id,
-            UserUpdate(
-                **data.model_dump(exclude_unset=True, exclude={"season_id"}),
-                discordId=entry.get("discord_id"),
-                discordTag=discord_tag,
-            ),
-            source="signup",
-        )
-    else:
-        user = user_service.add(
-            user_create.model_copy(update={"discordTag": discord_tag}),
-            source="signup",
-        )
-
+    user = user_service.update(
+        row_id,
+        UserUpdate(
+            **fields,
+            discordId=discord_id,
+            discordTag=entry.get("discord_tag") if name_free else "",
+        ),
+        source="signup",
+    )
     if suggest_id is not None:
         user_service.suggest_person(suggest_id, user.id)
 
-    # Add to season if specified, on the race the form names
-    # A closed or non-open season takes the profile only; an admin may add them
-    season_id = data.season_id or entry.get("season_id")
+    # The season takes the race the form names, else the profile's
     closed: str | None = None
-    if season_id:
-        season = season_service.get(int(season_id))
-        if season.phase == "open" and season.signups_open:
-            season_service.add_user_signup(
-                int(season_id),
-                [user.id],
-                user_create.race.value,
-                played_as=user_create.battleTag.strip(),
-            )
-        else:
-            closed = (
-                f"Signups for {season.name} are closed. Your profile is saved, but you"
-                " are not in the season. An admin may add you; there is no guarantee."
-            )
+    if season_id is not None and enters:
+        season_service.add_user_signup(
+            season_id,
+            [user.id],
+            race_value(profile.race or user.race) or Race.RANDOM.value,
+            played_as=played_as,
+        )
+    elif season is not None:
+        closed = (
+            f"Signups for {season.name} are closed. Your profile is saved, but you"
+            " are not in the season. An admin may add you; there is no guarantee."
+        )
 
     # trigger W3C stats sync for the newly created/updated user (non-blocking)
     try:
@@ -735,7 +729,8 @@ def update_user_info(
     entry: Identity,
     data: ProfileUpdate,
 ) -> dict[str, Any]:
-    """A member edits their own profile; open signups are not required for this."""
+    """A member edits their own profile; open signups are not required for this.
+    The name and the battle tag are not the member's to edit: Battle.net gives them."""
     users = user_service.find_by_discord_id(str(entry.get("discord_id")))
     if not users:
         raise NotFoundError("No profile for this account")
@@ -743,18 +738,7 @@ def update_user_info(
     fields = data.model_dump(exclude_unset=True)
     if not fields:
         raise BadRequestError("No fields provided")
-    tag = fields.get("battleTag")
-    if tag and not user_service.validate_battle_tag(tag):
-        raise BadRequestError(
-            f"BattleNet name '{tag}' is not valid - no W3Champions stats found"
-        )
-
     user = user_service.update(users[0].id, UserUpdate(**fields), source="signup")
-    if tag:
-        try:  # a refused sync must not fail the edit
-            user_service.update_w3c_stats_by_id(user.id)
-        except Exception as we:
-            logger.warning(f"W3C sync failed after profile edit for {user.id}: {we}")
     return {"user": user.to_dict()}
 
 

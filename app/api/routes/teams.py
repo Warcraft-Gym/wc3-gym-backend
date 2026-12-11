@@ -259,18 +259,21 @@ def set_captains(
     return service.set_captains(team_id, event_id, data.captain_ids)
 
 
-@router.post(
-    "/events/{event_id}/teams/{team_id}/ladder-sync",
-    tags=["events"],
-    dependencies=[Depends(require_admin)],
-)
+@router.post("/events/{event_id}/teams/{team_id}/ladder-sync", tags=["events"])
 def sync_event_team_ladder(
     event_id: int,
     team_id: int,
+    claims: RequireCaptain,
     service: TeamServiceDep,
     ladder: LadderServiceDep,
 ) -> W3CSyncResult:
-    """Sync every player of an event team from the ladder."""
+    """Sync every player of an event team from the ladder. A captain of the
+    event syncs any of its teams, as a fixture's page syncs both sides; an
+    admin syncs any."""
+    if not is_admin(claims) and event_id not in {
+        season for _, season in claim_seats(claims)
+    }:
+        raise ApiError(403, {"error": "Not a captain of this event"})
     users = service.season_players(team_id, event_id)
     return ladder.sync_season_users(event_id, users, SYNC_MAX_AGE)
 

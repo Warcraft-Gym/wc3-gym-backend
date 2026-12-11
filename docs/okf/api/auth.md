@@ -4,7 +4,7 @@ title: Authentication
 description: A bearer token is the admin token's JWT or a member's Discord session, both signed by the backend; the claims resolve the Discord id and the role once per request, and five guards build on them.
 resource: ../../../app/api/deps.py
 tags: [auth]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-27T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-13T12:00:00Z }
 sources:
   - id: deps
     resource: ../../../app/api/deps.py
@@ -63,9 +63,10 @@ Routes use them as `Annotated` types (`RequireAdmin`, `RequireMember`) or as `de
 
 A member proves they own a battle tag with their Battle.net account. The link is no login. Only a request under the member's own login writes the link.
 
-1. `GET /users/me/bnet/start` (`require_login`) answers `{"url": ...}`, the Blizzard authorize URL with scope `openid`. Its `state` is a JWT signed with `JWT_SECRET_KEY`, type `bnet_state`, 10 minutes; it names no one. The `redirect_uri` is this backend's `/auth/battlenet/callback`, with the scheme from `x-forwarded-proto`. `BNET_CLIENT_ID` or `BNET_CLIENT_SECRET` unset answers 503 `{"error": "Battle.net login is not configured"}`.
-2. `GET /auth/battlenet/callback?code=&state=` takes no bearer and writes nothing. It checks the state, trades the code for a token with the client id and secret, and reads `sub` and `battletag` from Blizzard's userinfo. It answers 302 to `FRONTEND_URL` + `/profile?bnet=<token>`, a JWT of type `bnet_link` holding `sub|battletag` for 10 minutes. A failure answers `/profile?bnet=error&reason=<reason>`: `denied` (the member cancelled), `state` (a bad or expired state) or `token` (Blizzard refused the code).
+1. `GET /users/me/bnet/start?back=<path>` (`require_login`) answers `{"url": ...}`, the Blizzard authorize URL with scope `openid`. `back` is the frontend page to come back to: a path with one leading slash, never `//` or a backslash, at most 200 characters, `/profile` when left out; any other answers 422. Its `state` is a JWT signed with `JWT_SECRET_KEY`, type `bnet_state`, 10 minutes, whose subject is `back`; it names no one. The `redirect_uri` is this backend's `/auth/battlenet/callback`, with the scheme from `x-forwarded-proto`. `BNET_CLIENT_ID` or `BNET_CLIENT_SECRET` unset answers 503 `{"error": "Battle.net login is not configured"}`.
+2. `GET /auth/battlenet/callback?code=&state=` takes no bearer and writes nothing. It checks the state, trades the code for a token with the client id and secret, and reads `sub` and `battletag` from Blizzard's userinfo. It answers 302 to `FRONTEND_URL` + `back`, with `bnet=<token>&bnet_tag=<battletag>` added to its query: the token is a JWT of type `bnet_link` holding `sub|battletag` for 30 minutes, so a first signup can fill in its form after the return, and `bnet_tag` is only for the page to show. A failure answers the same page with `bnet=error&reason=<reason>`: `denied` (the member cancelled) or `token` (Blizzard refused the code). A bad or expired state answers `/profile?bnet=error&reason=state`, and a state whose subject is no path comes back to `/profile`.
 3. `POST /users/me/bnet/finish` `{token}` (`require_login`) records the account on the caller's tag and answers the caller's user read; see [user_battle_tag](../data/tables/user_battle_tag.md). A bad or expired token, or a token of another type, answers 400 `{"error": "The Battle.net link expired. Try again."}`. A tag or account another person holds answers 409.
+4. `POST /signup` takes the same token as `bnet_token`, for a member with no profile yet; see [users](../data/tables/users.md).
 
 A token of type `bnet_state` or `bnet_link` is no bearer: `require_login` admits only type `access`. Register each backend's callback URL on the Blizzard client.
 

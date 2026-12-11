@@ -4,7 +4,7 @@ title: users
 description: One person, made by the first way in that meets them and found by any battle tag they hold or by Discord id, with the profile fields the forms write and three sync stamps.
 resource: ../../../../app/models/user.py
 tags: [auth, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-27T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-13T12:00:00Z }
 verified: { by: process:test_okf, at: 2026-09-24T10:21:07Z }
 sources:
   - id: model
@@ -56,17 +56,17 @@ A row is made by the first way in that meets the player, and each way in looks f
 
 | Way in | Looks for a row by | Makes a row with |
 |---|---|---|
-| The member signup, `POST /signup` | `discordId`, then any tag without case, then `discordTag`, without case | the form's fields and the session's Discord id and tag, and a tag row with source `signup` |
+| The member signup, `POST /signup` | `discordId`, then the linked tag, without case, on a row with no login, then `discordTag`, without case | a Battle.net link token: the tag without its number as `name`, the form's fields, the session's Discord id and tag, and the linked tag verified, with source `link` |
 | An `anyone` entrant, the Twitch chat signup, an admin who types a battle tag | any tag, without case | the tag, its name part as `name`, blank Discord fields, and a tag row with source `signup` |
 | The workbook import | any tag, without case; a blank or stand-in tag by `name`, without case, among the people with no tag row | the workbook row's fields, and a tag row with source `sheet` for a real tag |
 | The fantasy import | `discordTag`, without case | a captain on no roster |
 | An admin, `POST /users` | none | the body's fields, and a tag row with source `admin` |
 
-"Any tag" means a [user_battle_tag](user_battle_tag.md) row, so a person's second tag finds them at every door. A tag sent to `PUT /users/{id}`, `PUT /user-info` or a member signup that the person does not hold yet becomes a new tag row and the active one; the tag they held before stays theirs. A tag another person holds answers 409 with an `error` that names it.
+"Any tag" means a [user_battle_tag](user_battle_tag.md) row, so a person's second tag finds them at every door. A tag sent to `PUT /users/{id}` that the person does not hold yet becomes a new tag row and the active one; the tag they held before stays theirs. `PUT /user-info` takes neither `name` nor `battleTag`: a member's name and tag come from Battle.net; see [the decision](../../decisions/bnet-verified-accounts.md). A tag another person holds answers 409 with an `error` that names it.
 
 A person with no known tag has no tag row, and the user reads answer `battleTag` null: a fantasy captain on no roster, the review season's made-up players, and a workbook row whose tag is blank or a stand-in (`Name#GNLnn`, `Fantasy_User#…`, `Review#…`). The workbook import finds such a person again by name, so renaming them makes the next import write a new person. A Players row of the workbook must name a Discord id, and a Fantasy Users row with none carries a blank. A person from an earlier season who never logged in has a null `discordId`: the workbook import writes null where the sheet holds a `gnl-` stand-in id, and null for the stand-in Discord tag that came with it. See [events module](../../concepts/events-module.md) and [KOTH](../../concepts/koth.md) for the entrant ways in.
 
-The member signup takes a row only when no other login holds it. A row has a login when its `discordId` is neither null, blank, nor a `gnl-` stand-in. The login's own row comes first. A row that holds the tag the member types, without case, and that has no login becomes the member's; the tag becomes its active one. A `battleTag` another login holds answers 409 with an `error` that names the tag. A row with no login that holds the typed tag when the member already has a row joins the member's row by a merge, unverified; a merge stop answers 409. A row with no login that matches only on `discordTag` lets go of that name, the member's row takes it, and the row becomes a suggestion to the member; see [link_prompt](link_prompt.md). A `discordTag` that a row with another login holds is left blank on the member's row, because Discord names repeat and the column is unique.
+The member signup makes or takes a row only from a Battle.net link token, `bnet_token` (see [authentication](../../api/auth.md)); a login with no row and no token answers 400, and an expired token 400. A row has a login when its `discordId` is neither null, blank, nor a `gnl-` stand-in. The login's own row comes first. Else a row with no login that holds the linked tag, without case, becomes the member's and keeps its name. Else a new row is named after the tag without its number. In the same write the token verifies its tag on that row as `POST /users/me/bnet/finish` does, so a refusal, 409, leaves no row; see [user_battle_tag](user_battle_tag.md). A row that exists keeps its name. A season takes the member only with a main tag Battle.net verified: an open season answers 403 otherwise and writes nothing, and the signup's `played_as` is that tag. The signup asks W3Champions nothing about the tag. A row with no login that matches only on `discordTag` lets go of that name, the member's row takes it, and the row becomes a suggestion to the member; see [link_prompt](link_prompt.md). A `discordTag` that a row with another login holds is left blank on the member's row, because Discord names repeat and the column is unique.
 
 # Rules
 

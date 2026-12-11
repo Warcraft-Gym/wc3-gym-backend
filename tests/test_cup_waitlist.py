@@ -16,6 +16,7 @@ from app.core.db import Session
 from app.models.enums import StageFormat
 from app.models.event_entrant import EventEntrant
 from app.models.season import Season
+from tests.seed import verify_all
 from tests.test_event_organizers import Member
 from tests.test_stage_engine import bracket, cup, generate, players
 from tests.test_team_cups import headers_of
@@ -44,6 +45,7 @@ def open_cup(count: int, **fields: Any) -> tuple[int, int, int]:  # noqa: ANN401
 
 
 def sign_up(client: Client, headers: dict[str, str], event: int) -> Any:  # noqa: ANN401
+    verify_all()
     return client.post(
         f"/events/{event}/entrants", json={"race": "HU"}, headers=headers
     )

@@ -128,7 +128,71 @@ def test_the_state_is_no_login(client: Client, seeded: dict[str, Any]) -> None:
     assert resp.status_code == 422
 
 
+def test_start_signs_the_page_to_come_back_to(
+    client: Client,
+    seeded: dict[str, Any],
+    bnet_env: None,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    resp = client.get(
+        "/users/me/bnet/start",
+        params={"back": "/signup?season=gnl-s19"},
+        headers=member(),
+    )
+
+    assert resp.status_code == 200, resp.text
+    state = parse_qs(urlparse(resp.json()["url"]).query)["state"][0]
+    assert decode_token(state)["sub"] == "/signup?season=gnl-s19"
+
+
+@pytest.mark.parametrize(
+    "back", ["//other.test", "/\\other.test", "https://other.test", "signup", ""]
+)
+def test_a_back_outside_the_frontend_is_refused(
+    client: Client,
+    seeded: dict[str, Any],
+    bnet_env: None,
+    member: Callable[..., dict[str, str]],
+    back: str,
+) -> None:
+    resp = client.get("/users/me/bnet/start", params={"back": back}, headers=member())
+
+    assert resp.status_code == 422, resp.text
+
+
 # GET /auth/battlenet/callback
+
+
+def test_the_callback_comes_back_to_the_page_that_started_with_the_tag(
+    client: Client,
+    seeded: dict[str, Any],
+    bnet_env: None,
+    blizzard: Callable[[str, str], None],
+) -> None:
+    blizzard("acc-1", "P1#1111")
+    state = create_access_token("/signup?season=gnl-s19", 10, "bnet_state")
+
+    resp = client.get("/auth/battlenet/callback", params={"code": "c", "state": state})
+
+    location = urlparse(resp.headers["location"])
+    query = {k: v[0] for k, v in parse_qs(location.query).items()}
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{FRONT}/signup"
+    assert (query["season"], query["bnet_tag"]) == ("gnl-s19", "P1#1111")
+    claims = decode_token(query["bnet"])
+    # a first signup fills its form after the return
+    assert claims["exp"] - claims["iat"] == 30 * 60
+
+
+def test_a_cancel_comes_back_to_the_page_that_started(
+    client: Client, seeded: dict[str, Any], bnet_env: None
+) -> None:
+    state = create_access_token("/events/12", 10, "bnet_state")
+
+    resp = client.get(
+        "/auth/battlenet/callback", params={"state": state, "error": "access_denied"}
+    )
+
+    assert resp.headers["location"] == f"{FRONT}/events/12?bnet=error&reason=denied"
 
 
 def test_the_callback_sends_a_link_token_and_writes_nothing(

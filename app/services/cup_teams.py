@@ -52,6 +52,8 @@ def sign_up(
             raise ApiError(
                 403, {"error": "No player profile is linked to this Discord account"}
             )
+        # the captain's own entry needs a tag Battle.net verified; each invitee's accept holds them
+        event_service._hold_verified(session, ident(captain), own=True)
         others = _others(data.member_ids, ident(captain))
         if len(others) + 1 != event.team_size:
             raise BadRequestError(
@@ -108,6 +110,7 @@ def accept(event_id: int, team_id: int, claims: dict[str, Any] | None) -> None:
     with Session.begin() as session:
         event = _team_cup(session, event_id)
         invite = _invite(session, event_id, team_id, user_id)
+        event_service._hold_verified(session, user_id, own=True)
         _hold(session, event, _players(session, [user_id])[0])
         session.delete(invite)
         session.add(CupTeamMember(team_id=team_id, user_id=user_id))
