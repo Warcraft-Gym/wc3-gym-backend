@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# uv's own Python bundles a current SQLite; the runner's Python 3.14 cannot run every migration
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+
 jobs:
   lint:
     runs-on: ubuntu-latest

@@ -105,6 +105,14 @@ def read_in(
             for row in entrants
             if row.division_id is None and row.withdrawn_at is None
         ],
+        friendlies=_played(
+            [one for one in chains.get(None, []) if one.result_kind == "friendly"],
+            [],
+            every_row,
+            users,
+            mmrs,
+            replays,
+        ),
         brackets=[
             _bracket(
                 division,
@@ -233,6 +241,7 @@ def _played(
                 throne=throne,
                 replay=ident(row) in replays,
                 forfeit=row.result_kind == "forfeit",
+                friendly=row.result_kind == "friendly",
             )
         )
     return list(reversed(rows))
@@ -283,6 +292,8 @@ def _reign(
         throne: Throne = "none" if king is not None and king not in sides else "moved"
         if king == won:
             throne = "held"
+        if row.result_kind == "friendly":
+            throne = "none"
         if throne != "none":
             king = won
         yield row, throne, winner

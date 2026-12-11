@@ -1,5 +1,13 @@
 # Bundle history
 
+## 2026-12-10
+
+* **Update**: the daily digest leaves the plan fee out of Vercel usage by its service name, and on any plan but Hobby it shows the last 30 days against the Hobby limits below the credit, in place of the button that posted them. [Scheduled jobs](api/jobs.md) states it.
+
+## 2026-12-05
+
+* **Update**: an admin adds a KOTH result as a friendly, `POST /koth/nights/{id}/results` with `friendly` true: a game played outside the fight for the crown. It never moves the crown, the bracket's table and awards do not count it, and `KothPlayed` carries `friendly`. A friendly may pair rows of two brackets; it then has no bracket, and the board lists it under `friendlies`. [KOTH night](concepts/koth.md) and [series](data/tables/series.md) state it.
+
 ## 2026-11-07
 
 * **Update**: a player states the hours they can play, and the page stores the hours outside them as weekly blocks; `PUT /player-blocks/repeating` replaces a player's whole week in one write. The hours are a guide, and two players whose hours do not meet agree on a time outside them. [The decision](decisions/availability-blocklist.md), [scheduling and availability](concepts/scheduling-and-availability.md) and [user_block](data/tables/user_block.md) state it.

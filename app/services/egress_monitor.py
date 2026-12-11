@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import requests
 from sqlalchemy import text
@@ -26,12 +26,8 @@ from app.models.egress_snapshot import EgressSnapshotResult
 from app.models.monitor_state import MonitorState
 from app.models.types import utcnow
 from app.services import egress
-from app.services.commands.base import PRIVATE, PUBLIC
 from app.services.egress import Day, day_of
 from app.services.egress_snapshot import unavailable
-
-if TYPE_CHECKING:
-    from app.services.interactions import Services
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +46,7 @@ VERCEL_KEY = "vercel"
 STAGING_API = "https://wc3-gym-backend-staging.vercel.app"
 VERCEL_API = "https://api.vercel.com"
 VERCEL_CREDIT_USD = 20.0  # Pro's monthly usage credit (vercel.com/docs/plans/pro-plan); past it, usage bills on demand
-VERCEL_FEES = "Subscription Licenses"  # the charge category of plan and add-on fees, which is not usage
+VERCEL_FEES = {"Pro"}  # the plan fee's service name, which is not usage
 VERCEL_ROWS = 4  # the costliest services the digest lists; ISR Writes is always one
 # Short names for the digest's narrow table; any other service keeps Vercel's name
 VERCEL_NAMES = {
@@ -95,9 +91,6 @@ HOBBY = {
 HOBBY_DAYS = 30  # Hobby has no billing cycle: each limit counts the last 30 days
 NO_CHARGES = f"Vercel sent no charges for the last {HOBBY_DAYS} days; its usage dashboard has the figures."
 PACE_DAYS = 7  # the complete billing days whose daily mean, times 30, is a meter's pace
-# The custom_id of the digest's button, which routes the press
-HOBBY_BUTTON = "vercel-hobby"
-HOBBY_LABEL = "Compare with Hobby limits"
 
 RED, AMBER, GREEN, BLUE = 0xD63232, 0xF1C40F, 0x36A64F, 0x4F95D8
 SILENT = 1 << 12  # SUPPRESS_NOTIFICATIONS: the post shows without a notification
@@ -635,6 +628,7 @@ class Vercel:
     services: list[Service]  # costliest first
     # The share of CDN requests the cache answered; None with no requests
     hits: float | None
+    hobby: "Hobby | None" = None  # the last 30 days against the Hobby limits
 
     @property
     def day(self) -> int:
@@ -707,7 +701,7 @@ class Meter:
 @dataclass(frozen=True)
 class Hobby:
     """The team's use over the last 30 days against the Hobby limits: the real read on
-    Hobby, and on Pro the answer to the digest's button."""
+    Hobby, and a second field of the digest on Pro."""
 
     now: datetime
     actual: bool  # the team is on Hobby
@@ -771,19 +765,6 @@ def hobby_summary(h: Hobby) -> str:
     return (
         f"If the team were on Hobby, {over} of {total} meters would be"
         " past their limit or on pace for it."
-    )
-
-
-def hobby_reply(h: Hobby, links: dict[str, str]) -> dict[str, Any]:
-    """The answer to the digest's button."""
-    return message(
-        h.now,
-        AMBER if h.level == Level.AMBER else GREEN,
-        "Vercel usage compared with Hobby limits",
-        hobby_summary(h),
-        [field("Meters", hobby_lines(h), inline=False)],
-        links=links,
-        footer=MONITOR_FOOTER,
     )
 
 
@@ -868,7 +849,7 @@ def digest(
 ) -> dict[str, Any]:
     """The silent daily post with every meter; before the first complete day, the baseline
     note. A red check turns it red, an amber one yellow, and the description names each.
-    On Pro it carries the button that compares the usage with the Hobby limits."""
+    On Pro it also shows the last 30 days against the Hobby limits, which colour nothing."""
     db, usage, red, amber, note = [], [], [], [], []
     if db_mb is not None:
         db.append(field(DB_FIELD, db_line(db_mb), inline=False))
@@ -878,6 +859,8 @@ def digest(
         db.append(field(DB_FIELD, f"not read ({db_error})", inline=False))
     if vercel is not None:
         usage.append(vercel_section(vercel))
+        if isinstance(vercel, Vercel) and vercel.hobby is not None:
+            usage.append(vercel_section(vercel.hobby))
         if vercel.level == Level.AMBER:
             amber.append(vercel_status(vercel))
         elif isinstance(vercel, Hobby) and not vercel.days:
@@ -900,7 +883,7 @@ def digest(
         title = f"Daily infrastructure digest · {day_label(m.last.day)}"
     colour = RED if red else AMBER if amber else BLUE
     status = " ".join([*red, *amber, *note]) or STATUS[Level.NORMAL][1]
-    out = message(
+    return message(
         m.now,
         colour,
         title,
@@ -910,16 +893,6 @@ def digest(
         links=links,
         footer=MONITOR_FOOTER,
     )
-    if isinstance(vercel, Vercel):
-        # Discord drops the button from a plain channel webhook; one the bot created keeps it
-        button = {
-            "type": 2,
-            "style": 2,
-            "label": HOBBY_LABEL,
-            "custom_id": HOBBY_BUTTON,
-        }
-        out["components"] = [{"type": 1, "components": [button]}]
-    return out
 
 
 # The run
@@ -1034,7 +1007,7 @@ def vercel_usage(now: datetime) -> Vercel | Hobby | Level | None:
     cdn = get("/v2/usage", type="requests", **window)
     if charges is None or cdn is None:
         return Level.UNAVAILABLE
-    usage = [r for r in charge_rows(charges) if r["ServiceCategory"] != VERCEL_FEES]
+    usage = [r for r in charge_rows(charges) if r["ServiceName"] not in VERCEL_FEES]
     totals: dict[str, list[Any]] = {}
     by_day: dict[datetime, float] = {}
     for r in usage:
@@ -1055,6 +1028,14 @@ def vercel_usage(now: datetime) -> Vercel | Hobby | Level | None:
     days = cdn.json()["data"]
     hit = sum(d.get("request_hit_count") or 0 for d in days)
     miss = sum(d.get("request_miss_count") or 0 for d in days)
+    # ponytail: a second charges read; read the wider window once if the run gets slow
+    try:
+        hobby = hobby_usage(token, team, now, actual=False)
+    except (requests.RequestException, ValueError, KeyError) as error:
+        # A failed Hobby read leaves out its table, never the credit read above
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        log.warning("vercel hobby usage not read: %s %s", type(error).__name__, status)
+        hobby = None
     return Vercel(
         start=start,
         end=end,
@@ -1064,6 +1045,7 @@ def vercel_usage(now: datetime) -> Vercel | Hobby | Level | None:
         projected_usd=used + average * max(left, 0),
         services=services,
         hits=hit / (hit + miss) if hit + miss else None,
+        hobby=hobby if isinstance(hobby, Hobby) else None,
     )
 
 
@@ -1118,40 +1100,6 @@ def hobby_usage(token: str, team: str, now: datetime, actual: bool) -> Hobby | L
     meters.sort(key=lambda m: -max(m.used, m.pace) / m.limit)
     latest = min(datetime.fromisoformat(ends[-1]), now) if ends else None
     return Hobby(now, actual, len(ends), len(recent), latest, meters)
-
-
-def press(payload: dict[str, Any], services: "Services") -> tuple[dict[str, Any], bool]:
-    """A press on the digest's button: the usage right now against the Hobby limits.
-
-    The first press that reads it takes the button off the digest and posts the answer in the
-    channel as a reply to it, so each digest gets one. A press that cannot take the button off,
-    or reads nothing, answers privately and leaves the button for another try.
-    """
-    found = vercel_env()
-    if found is None:
-        return {"content": "Vercel usage is not read on this deployment."}, PRIVATE
-    try:
-        h = hobby_usage(*found, utcnow(), actual=False)
-    except requests.RequestException as error:
-        # The type and HTTP status only: the error text may carry the request and its token
-        status = getattr(error.response, "status_code", None)
-        log.warning(
-            "vercel usage not read on a press: %s %s", type(error).__name__, status
-        )
-        return {"content": "Vercel did not answer. Try again in a minute."}, PRIVATE
-    if not isinstance(h, Hobby):
-        return {
-            "content": "Vercel refused the usage token. "
-            "Set `VERCEL_USAGE_TOKEN` to a new token scoped to the team."
-        }, PRIVATE
-    links = {k: v for k, v in dashboards().items() if k == "Vercel usage"}
-    reply = hobby_reply(h, links)
-    digest = payload.get("message", {}).get("id")
-    # ponytail: two presses inside the same second can both post; claim a row per digest if that happens
-    if digest and post({"components": []}, digest):
-        reply["message_reference"] = {"message_id": digest, "fail_if_not_exists": False}
-        return reply, PUBLIC
-    return reply, PRIVATE
 
 
 def iso_ms(at: datetime) -> str:
@@ -1300,19 +1248,14 @@ def crashed(reason: str, now: datetime | None = None) -> None:
         post(unavailable_alert(reason, now, mention_id()))
 
 
-def post(payload: dict[str, Any], message_id: str | None = None) -> bool:
-    """Send one payload to the DEV_ALERTS_WEBHOOK_URL channel webhook, or edit the message
-    `message_id` it posted; True when Discord took it, False when the webhook is unset or the
-    call failed."""
+def post(payload: dict[str, Any]) -> bool:
+    """Send one payload to the DEV_ALERTS_WEBHOOK_URL channel webhook; True when Discord took
+    it, False when the webhook is unset or the call failed."""
     url = os.getenv("DEV_ALERTS_WEBHOOK_URL")
     if not url:
         return False
     try:
-        if message_id is None:
-            requests.post(url, json=payload, timeout=10).raise_for_status()
-        else:
-            edit = f"{url.partition('?')[0]}/messages/{message_id}"
-            requests.patch(edit, json=payload, timeout=10).raise_for_status()
+        requests.post(url, json=payload, timeout=10).raise_for_status()
         return True
     except requests.RequestException as error:
         # The exception text carries the webhook URL and its token: log the type and status only

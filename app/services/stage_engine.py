@@ -237,7 +237,7 @@ def crown(session: OrmSession, row: Series) -> None:
     leaves it where it stands. Turning a result around moves it back, because
     the king the old result crowned is one of the two sides.
     """
-    if not scored(row) or row.division_id is None:
+    if not scored(row) or row.division_id is None or row.result_kind == "friendly":
         return
     stage = _stage_of(session, row)
     if stage is None or stage.format is not StageFormat.koth:
@@ -896,6 +896,8 @@ def _table(
     Every line keys on the entrant, so a team side counts as one line and the
     user behind a solo side rides along.
     """
+    # A koth friendly earns no points and no place
+    series = [row for row in series if row.result_kind != "friendly"]
     entrants = {ident(entrant): entrant for entrant in field}
     king = _king(session, field, series) if stage.format is StageFormat.koth else None
     # A king crowned by hand who played nothing still holds place one

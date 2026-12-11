@@ -83,7 +83,7 @@ def start_series(night_id: int, data: SeriesStart) -> KothBoard:
             user = session.get(User, playing)
             name = user.name if user else "This player"
             raise ApiError(409, {"error": f"{name} is playing in another bracket"})
-        _add_series(session, event_id, first, second, chain)
+        _add_series(session, event_id, first, second, chain, first.division_id)
     return board.read(night_id)
 
 
@@ -93,16 +93,16 @@ def _add_series(
     first: EventEntrant,
     second: EventEntrant,
     chain: Sequence[Series],
+    division_id: int | None,
 ) -> Series:
-    """Write one best of one between two rows of a bracket, after its chain and
-    after every crown event of the bracket, so it plays after them."""
+    """Write one best of one in a bracket, or in no bracket for a friendly
+    across two, after its chain and every crown event, so it plays after them."""
     last = max(
-        [one.sequence or 0 for one in chain]
-        + [_last_step(session, first.division_id or 0)]
+        [one.sequence or 0 for one in chain] + [_last_step(session, division_id or 0)]
     )
     row = Series(
         round_id=ident(_round(session, _stage(session, event_id))),
-        division_id=first.division_id,
+        division_id=division_id,
         entrant1_id=ident(first),
         entrant2_id=ident(second),
         player1_id=first.user_id,
@@ -132,25 +132,30 @@ def add_result(night_id: int, data: ResultAdd, preview: bool = False) -> KothBoa
     nobody moved in the line: the quick way to put a night's history back. A row
     that left may be a side, since it played before it left. The result lands
     before a series still on the table, which is played after it, and after
-    every crown event, and the crown follows the walk from them (_fix)."""
+    every crown event, and the crown follows the walk from them (_fix). A
+    friendly may pair two rows of different brackets; it then has no bracket."""
 
     def act(session: OrmSession, event_id: int) -> None:
         winner = _entrant(session, event_id, data.winner_id)
         loser = _entrant(session, event_id, data.loser_id)
         if winner.user_id is not None and winner.user_id == loser.user_id:
             raise BadRequestError("A player cannot play himself")
-        if winner.division_id is None or winner.division_id != loser.division_id:
+        same = (
+            winner.division_id is not None and winner.division_id == loser.division_id
+        )
+        if not same and not data.friendly:
             raise BadRequestError("Both players must stand in the same bracket")
-        chain = _chain(session, event_id, winner.division_id)
+        division_id = winner.division_id if same else None
+        chain = _chain(session, event_id, division_id)
         played = [one for one in chain if stage_engine.scored(one)]
-        row = _add_series(session, event_id, winner, loser, played)
+        row = _add_series(session, event_id, winner, loser, played, division_id)
         for waiting in chain:
             if not stage_engine.scored(waiting):
                 waiting.sequence = (row.sequence or 0) + 1
 
         def score() -> None:
             row.player1_score, row.player2_score = 1, 0
-            row.result_kind = "played"
+            row.result_kind = "friendly" if data.friendly else "played"
             stage_engine.after_score(session, row, False, None)
 
         _fix(session, event_id, row, score)
@@ -279,8 +284,8 @@ def _fix(
     division.king_entrant_id = ident(heir) if heir is not None else None
 
 
-def _chain(session: OrmSession, event_id: int, division_id: int) -> list[Series]:
-    """The series of one bracket, in the order they were played."""
+def _chain(session: OrmSession, event_id: int, division_id: int | None) -> list[Series]:
+    """The series of one bracket, or of no bracket, in the order they were played."""
     return [
         row for row in series_of(session, event_id) if row.division_id == division_id
     ]
@@ -302,8 +307,9 @@ def _score(session: OrmSession, row: Series, winner: int, kind: str = "played") 
     turned = not was_scored or was_slot != winner
     row.player1_score = 1 if winner == 1 else 0
     row.player2_score = 0 if winner == 1 else 1
+    friendly = row.result_kind == "friendly"
     # The same result sent again keeps its kind, so a forfeit stays a forfeit
-    if turned:
+    if turned and not friendly:
         row.result_kind = kind
     stage_engine.game_one(session, row)
     session.flush()
@@ -312,7 +318,7 @@ def _score(session: OrmSession, row: Series, winner: int, kind: str = "played") 
         stage_engine.after_score(session, row, was_scored, was_slot)
         beaten = stage_engine.entrant_of(row, takes_loser=True)
         loser = session.get(EventEntrant, beaten) if beaten else None
-        if loser is not None:
+        if loser is not None and not friendly:
             _to_the_end(session, loser)
 
 
@@ -361,7 +367,9 @@ def leave(session: OrmSession, event_id: int, rows: Sequence[EventEntrant]) -> N
         challenger = _first_free(session, event_id, king, chain)
         if challenger is None:
             continue
-        series = _add_series(session, event_id, king, challenger, bracket)
+        series = _add_series(
+            session, event_id, king, challenger, bracket, ident(division)
+        )
         _score(session, series, 2, "forfeit")
     left = utcnow()
     for row in rows:
