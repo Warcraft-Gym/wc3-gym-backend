@@ -36,6 +36,25 @@ from app.models.user_battle_tag import UserBattleTag
 from app.models.user_team_season import DBUserTeamSeason
 
 
+def verify_all() -> None:
+    """Every active tag verified with Battle.net, as a player's own cup entry
+    needs; a test that is not about the link calls it before players sign up."""
+    from sqlalchemy import literal, update
+    from sqlmodel import col
+
+    from app.core.db import Session as DbSession
+
+    with DbSession.begin() as session:
+        session.execute(
+            update(UserBattleTag)
+            .where(
+                col(UserBattleTag.is_active),
+                col(UserBattleTag.bnet_account_id).is_(None),
+            )
+            .values(bnet_account_id=literal("acc-") + col(UserBattleTag.tag))
+        )
+
+
 def active(tag: str) -> list[UserBattleTag]:
     """A person's one tag row, active: `User(..., battle_tags=active("P1#1111"))`."""
     return [

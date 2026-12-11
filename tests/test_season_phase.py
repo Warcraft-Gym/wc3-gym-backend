@@ -21,7 +21,7 @@ from app.services.seasons import SeasonService
 from app.services.teams import TeamService
 from app.services.users import UserService
 from tests.test_fantasy_locks import schedule, score
-from tests.test_player_session import SIGNUP_BODY
+from tests.test_player_session import SIGNUP_BODY, link
 
 
 @pytest.fixture
@@ -189,3 +189,32 @@ def test_the_season_answer_carries_the_flags_and_the_window() -> None:
     public = SeasonPublic.from_season(season)
     assert (public.signups_open, public.scheduling_enabled) == (False, False)
     assert public.checkin_days == 5
+
+
+def test_an_unverified_player_enters_a_season_once_battle_net_verifies_them(
+    client: Client,
+    seeded: dict[str, Any],
+    signup_ready: None,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    """P1 has played before but never verified: the open season refuses him
+    and saves nothing, and the same form with a Battle.net link lets him in."""
+    score(seeded["series_played_id"], None, None)
+    schedule(seeded["series_played_id"], None)
+    player = seeded["player_ids"][0]
+    key = {"user_id": player, "season_id": seeded["season_id"]}
+    form = {"race": "HU", "country": "SE"}
+
+    refused = client.post("/signup", json=form, headers=member("1"))
+
+    assert refused.status_code == 403, refused.text
+    assert "Battle.net" in refused.json()["error"]
+    assert client.get(f"/users/{player}").json()["country"] != "SE"
+    entered = client.post(
+        "/signup", json=form | {"bnet_token": link("P1#1111")}, headers=member("1")
+    )
+    assert entered.status_code == 201, entered.text
+    assert entered.json()["name"] == "P1"
+    with Session() as session:
+        signup = session.get(DBUserSeasonSignup, key)
+        assert signup is not None and signup.played_as == "P1#1111"

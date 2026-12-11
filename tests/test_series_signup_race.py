@@ -103,6 +103,7 @@ def test_the_public_signup_stores_the_signup_race(
 ) -> None:
     """A GNL season signup records the form's race on the signup row."""
     from app.services.users import UserService
+    from tests.test_player_session import link
 
     monkeypatch.setattr(UserService, "validate_battle_tag", lambda self, tag: True)
     monkeypatch.setattr(UserService, "update_w3c_stats_by_id", lambda self, uid: None)
@@ -112,7 +113,7 @@ def test_the_public_signup_stores_the_signup_race(
             series.player1_score = series.player2_score = series.date_time = None
     resp = client.post(
         "/signup",
-        json={"name": "P9", "battleTag": "P9#1234", "race": "NE"},
+        json={"bnet_token": link("P9#1234"), "race": "NE"},
         headers=member("99"),
     )
     assert resp.status_code == 201, resp.text

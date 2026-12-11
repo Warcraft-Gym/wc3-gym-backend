@@ -1,18 +1,19 @@
 """The Battle.net link: a proof that a member owns a tag, never a login.
 
 The member asks for the Blizzard authorize URL, Blizzard sends the browser
-back to the callback, and the callback sends the browser to the profile page
-with a signed link token. The profile page posts that token under the
-member's own login, and only that write records the account on the tag.
+back to the callback, and the callback sends the browser back to the page that
+started, with a signed link token. That page posts the token under the
+member's own login, to the finish or to the signup, and only that write
+records the account on the tag.
 """
 
 import os
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlencode
 
 import jwt
 import requests
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse
 
 from app.api.deps import RequireLogin, UserServiceDep, require_login
@@ -28,6 +29,12 @@ router = APIRouter(tags=["battlenet"])
 OAUTH_URL = "https://oauth.battle.net"
 STATE_KIND = "bnet_state"
 LINK_KIND = "bnet_link"
+# A first signup fills in its form after the return, so the link outlives a short one
+LINK_MINUTES = 30
+HOME = "/profile"
+LINK_EXPIRED = "The Battle.net link expired. Try again."
+# A path of the frontend: one leading slash, never `//` or a backslash, which a browser reads as another host
+BACK = Annotated[str, Query(max_length=200, pattern=r"^/([^/\\].*)?$")]
 
 
 def _read_token(token: str, kind: str) -> str | None:
@@ -72,15 +79,27 @@ def _userinfo(token: str) -> dict[str, Any]:
     return dict(response.json())
 
 
-def _profile(query: str) -> RedirectResponse:
+def _back(path: str, query: str) -> RedirectResponse:
+    """The frontend page that started the link, with the answer added to its query."""
+    joiner = "&" if "?" in path else "?"
     return RedirectResponse(
-        f"{frontend_url()}/profile?{query}", headers={"Cache-Control": "no-store"}
+        f"{frontend_url()}{path}{joiner}{query}", headers={"Cache-Control": "no-store"}
     )
 
 
+def read_link(token: str) -> tuple[str, str] | None:
+    """The Battle.net account id and tag a link token holds, or None."""
+    subject = _read_token(token, LINK_KIND)
+    if subject is None or "|" not in subject:
+        return None
+    account_id, _, tag = subject.partition("|")
+    return account_id, tag
+
+
 @router.get("/users/me/bnet/start", dependencies=[Depends(require_login)])
-def start_bnet_link(request: Request) -> dict[str, str]:
-    """The Blizzard authorize URL; its state is a signed token that names no one."""
+def start_bnet_link(request: Request, back: BACK = HOME) -> dict[str, str]:
+    """The Blizzard authorize URL; its state is a signed token that names no
+    one and holds the page to come back to."""
     client_id = os.getenv("BNET_CLIENT_ID")
     if not client_id or not os.getenv("BNET_CLIENT_SECRET"):
         raise ApiError(503, {"error": "Battle.net login is not configured"})
@@ -90,7 +109,7 @@ def start_bnet_link(request: Request) -> dict[str, str]:
             "scope": "openid",
             "client_id": client_id,
             "redirect_uri": _callback_url(request),
-            "state": create_access_token("start", 10, STATE_KIND),
+            "state": create_access_token(back, 10, STATE_KIND),
         }
     )
     return {"url": f"{OAUTH_URL}/authorize?{query}"}
@@ -100,17 +119,23 @@ def start_bnet_link(request: Request) -> dict[str, str]:
 def battlenet_callback(
     request: Request, code: str = "", state: str = "", error: str = ""
 ) -> RedirectResponse:
-    """Send the browser to the profile with a link token; writes nothing."""
+    """Send the browser back with a link token, and the tag for the page to
+    show; writes nothing. A state from before the return path comes back to
+    the profile."""
+    back = _read_token(state, STATE_KIND)
+    path = back if back is not None and back.startswith("/") else HOME
     if error or not code:
-        return _profile("bnet=error&reason=denied")
-    if _read_token(state, STATE_KIND) is None:
-        return _profile("bnet=error&reason=state")
+        return _back(path, "bnet=error&reason=denied")
+    if back is None:
+        return _back(HOME, "bnet=error&reason=state")
     try:
         account = _userinfo(_exchange_code(code, _callback_url(request)))
-        subject = f"{account['sub']}|{account['battletag']}"
+        tag = str(account["battletag"])
+        subject = f"{account['sub']}|{tag}"
     except (requests.RequestException, KeyError, ValueError):
-        return _profile("bnet=error&reason=token")
-    return _profile(urlencode({"bnet": create_access_token(subject, 10, LINK_KIND)}))
+        return _back(path, "bnet=error&reason=token")
+    token = create_access_token(subject, LINK_MINUTES, LINK_KIND)
+    return _back(path, urlencode({"bnet": token, "bnet_tag": tag}))
 
 
 @router.post("/users/me/bnet/finish")
@@ -118,8 +143,7 @@ def finish_bnet_link(
     data: BnetFinishWrite, claims: RequireLogin, service: UserServiceDep
 ) -> UserPublic:
     """Record the linked account on the caller's tag; taken answers 409."""
-    subject = _read_token(data.token, LINK_KIND)
-    if subject is None or "|" not in subject:
-        raise ApiError(400, {"error": "The Battle.net link expired. Try again."})
-    account_id, _, tag = subject.partition("|")
-    return service.link_own_bnet(_discord_id(claims), account_id, tag)
+    link = read_link(data.token)
+    if link is None:
+        raise ApiError(400, {"error": LINK_EXPIRED})
+    return service.link_own_bnet(_discord_id(claims), *link)

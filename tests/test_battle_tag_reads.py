@@ -24,7 +24,7 @@ from app.services.ladder import LadderService
 from app.services.users import UserService
 from app.services.w3c import W3CService
 from tests.test_fantasy_locks import schedule, score
-from tests.test_player_session import SIGNUP_BODY
+from tests.test_player_session import SIGNUP_BODY, link
 from tests.test_season_import import _post, _workbook
 
 
@@ -98,9 +98,7 @@ def test_a_new_member_signup_writes_a_tag_row_and_played_as(
         signup = session.get(
             DBUserSeasonSignup, {"user_id": user_id, "season_id": seeded["season_id"]}
         )
-    assert [(t.tag, t.source, t.is_active) for t in tags] == [
-        ("P9#1234", "signup", True)
-    ]
+    assert [(t.tag, t.source, t.is_active) for t in tags] == [("P9#1234", "link", True)]
     assert signup is not None
     assert signup.played_as == "P9#1234"
 
@@ -111,10 +109,11 @@ def test_a_member_signing_up_with_a_new_tag_keeps_the_old_one(
     signup_ready: None,
     member: Callable[..., dict[str, str]],
 ) -> None:
-    """P1 signs up as a new account: it becomes active and P1#1111 stays his."""
+    """P1 signs up with a new Battle.net account: it becomes active, being his
+    first verified tag, and P1#1111 stays his."""
     resp = client.post(
         "/signup",
-        json=SIGNUP_BODY | {"name": "P1", "battleTag": "New#7777"},
+        json=SIGNUP_BODY | {"bnet_token": link("New#7777")},
         headers=member("1"),
     )
 

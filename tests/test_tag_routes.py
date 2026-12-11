@@ -164,10 +164,14 @@ def test_a_tag_w3champions_does_not_know_answers_404(
 # Member: PUT /users/me/tags/{tag_id}/active
 
 
-def test_a_member_makes_a_second_tag_active(
+def test_a_member_makes_a_second_verified_tag_active(
     client: Client, seeded: dict[str, Any], member: Callable[..., dict[str, str]]
 ) -> None:
     smurf = second_tag(seeded["player_ids"][0])
+    with Session.begin() as session:
+        row = session.get(UserBattleTag, smurf)
+        assert row is not None
+        row.bnet_account_id = "acc-smurf"
 
     resp = client.put(f"/users/me/tags/{smurf}/active", headers=member())
 
@@ -177,6 +181,21 @@ def test_a_member_makes_a_second_tag_active(
         ("Smurf#2222", True),
         ("P1#1111", False),
     }
+
+
+def test_an_unverified_tag_never_becomes_the_main_tag(
+    client: Client, seeded: dict[str, Any], member: Callable[..., dict[str, str]]
+) -> None:
+    """The main tag changes only through Battle.net; a claimed tag counts for the ladder."""
+    smurf = second_tag(seeded["player_ids"][0])
+
+    resp = client.put(f"/users/me/tags/{smurf}/active", headers=member())
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json() == {
+        "error": "Only a tag verified with Battle.net can be your main tag."
+    }
+    assert client.get("/users/1").json()["battleTag"] == "P1#1111"
 
 
 def test_a_member_cannot_activate_another_players_tag(

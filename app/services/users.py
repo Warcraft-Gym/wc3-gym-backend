@@ -32,7 +32,7 @@ from app.core.exceptions import (
 from app.core.query import QueryElement, QueryUtil
 from app.models.base import ident
 from app.models.cup_team import CupTeam, CupTeamMember
-from app.models.enums import EventKind
+from app.models.enums import EventKind, Race
 from app.models.event_entrant import EventEntrant
 from app.models.link_prompt import LinkPromptPublic
 from app.models.relationships import DBUserSeasonSignup
@@ -54,6 +54,7 @@ from app.models.w3c_stats import (
 )
 from app.services import derived, link_prompts, merge
 from app.services.battle_tags import (
+    active_row,
     attach_tag,
     drop_tag,
     move_tag,
@@ -75,6 +76,9 @@ W3C_SYNC_WORKERS = 4
 # A button absorbs a double click and a second admin, and still refreshes
 # a roster before its match.
 SYNC_MAX_AGE = timedelta(minutes=10)
+
+# The main tag changes only through Battle.net, so an unverified tag never becomes it
+MAIN_TAG_UNVERIFIED = "Only a tag verified with Battle.net can be your main tag."
 
 
 def _members() -> CompoundSelect[tuple[int]]:
@@ -346,52 +350,67 @@ class UserService:
                 select(col(User.id)).where(col(User.discordId) == discord_id)
             )
 
-    def signup_match(
-        self, discord_id: str, discord_name: str, battle_tag: str
-    ) -> tuple[int | None, bool, int | None]:
-        """The row a member signup writes (None for a new one), whether the
-        Discord name may be stored on it, and the earlier player to suggest.
+    def verified_row(
+        self, discord_id: str, account_id: str, tag: str, race: Race | None
+    ) -> int:
+        """The row a member signup writes, its tag verified, in one write.
 
-        The login's own row first. Typing a tag an earlier player (no login)
-        holds claims that player at once, unverified: a login with no row
-        becomes it, one with a row joins it. A tag another login holds is
-        refused. An earlier player holding only the Discord name is a guess:
-        it lets go of the name and becomes a suggestion. A namesake with a
-        login of its own is another person, so the name is left off.
+        The login's own row first. Else the earlier player with no login who
+        holds the tag takes the login and keeps their name. Else a new row,
+        named after the tag without its number. The Battle.net verify then
+        joins, moves or refuses as a link does, and a refusal leaves no row.
         """
         with Session.begin() as session:
-            own = session.scalars(
+            row = session.scalars(
                 select(User).where(col(User.discordId) == discord_id)
             ).first()
-            tagged = person_by_tag(session, battle_tag)
-            if tagged is not None and (own is None or tagged.id != own.id):
-                if has_login(tagged.discordId):
-                    raise ApiError(
-                        409,
-                        {
-                            "error": f"The battle tag {battle_tag} is on another player's"
-                            " profile."
-                            " Ask an admin on Discord to move it to you."
-                        },
-                    )
-                if own is not None:
-                    link_prompts.join(session, tagged, own)
-                    tagged = None
-            row = own or tagged
+            if row is None:
+                held = person_by_tag(session, tag)
+                if held is not None and not has_login(held.discordId):
+                    held.discordId = discord_id
+                    row = held
+            if row is None:
+                row = User.add(
+                    session,
+                    {
+                        "name": tag.partition("#")[0],
+                        "discordId": discord_id,
+                        "race": race or Race.RANDOM,
+                    },
+                )
+            link_prompts.verify(session, row, account_id, tag)
+            return ident(row)
+
+    def verified_tag(self, user_id: int) -> str | None:
+        """The player's main tag when Battle.net verified it, else None."""
+        with Session() as session:
+            row = active_row(session, user_id)
+            return row.tag if row is not None and row.bnet_account_id else None
+
+    def discord_name_match(
+        self, row_id: int, discord_name: str
+    ) -> tuple[bool, int | None]:
+        """Whether the login's Discord name may be stored on its row, and the
+        earlier player to suggest.
+
+        An earlier player holding only the Discord name is a guess: it lets go
+        of the name and becomes a suggestion. A namesake with a login of its
+        own is another person, so the name is left off.
+        """
+        with Session.begin() as session:
             named = session.scalars(
                 select(User).where(
                     func.lower(func.trim(col(User.discordTag)))
                     == discord_name.strip().lower()
                 )
             ).first()
-            suggest_id = None
-            if named is not None and (row is None or named.id != row.id):
-                if has_login(named.discordId):
-                    return (row.id if row is not None else None), False, None
-                named.discordTag = None
-                session.flush()
-                suggest_id = named.id
-            return (row.id if row is not None else None), True, suggest_id
+            if named is None or named.id == row_id:
+                return True, None
+            if has_login(named.discordId):
+                return False, None
+            named.discordTag = None
+            session.flush()
+            return True, named.id
 
     def _where(
         self,
@@ -521,10 +540,13 @@ class UserService:
         return self.get(str(user_id))
 
     def activate_own_tag(self, discord_id: str, tag_id: int) -> UserPublic:
-        """Make one of the member's tags the active one."""
+        """Make one of the member's verified tags the active one."""
         with Session.begin() as session:
             user = self._own(session, discord_id)
-            set_active_tag(session, user, self._own_tag(session, user, tag_id))
+            row = self._own_tag(session, user, tag_id)
+            if row.bnet_account_id is None:
+                raise ApiError(409, {"error": MAIN_TAG_UNVERIFIED})
+            set_active_tag(session, user, row)
             user_id = user.id
         return self.get(str(user_id))
 

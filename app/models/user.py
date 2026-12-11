@@ -155,11 +155,12 @@ class UserUpdate(SQLModel):
 
 
 class PublicSignupWrite(SQLModel):
-    """The public signup form. The Discord identity comes from the session,
-    never from here, and UserCreate is what rejects a bad profile."""
+    """The public signup form. The Discord identity comes from the session and
+    the name and battle tag from the Battle.net link, never from here, and
+    UserUpdate is what rejects a bad profile."""
 
-    name: Annotated[str | None, NumToStr] = None
-    battleTag: Annotated[str | None, NumToStr] = None
+    # The link token of a Battle.net sign-in; a login with no row needs one
+    bnet_token: str | None = None
     race: str | None = None
     mmr: int | None = None
     country: Annotated[str | None, NumToStr] = None
@@ -168,10 +169,9 @@ class PublicSignupWrite(SQLModel):
 
 
 class ProfileUpdate(SQLModel):
-    """The fields a member may change on their own profile."""
+    """The fields a member may change on their own profile. The name and the
+    battle tag are not among them: Battle.net gives them."""
 
-    name: Annotated[str | None, NumToStr] = None
-    battleTag: Annotated[str | None, NumToStr] = None
     race: Annotated[Race | None, SuggestRace] = None
     country: Annotated[str | None, NumToStr] = None
     timezone: Annotated[str | None, KnownTimeZone] = None

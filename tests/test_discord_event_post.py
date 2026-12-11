@@ -22,6 +22,7 @@ from app.models.season import Season
 from app.services import event_cards, series_cards
 from app.services.events import EventService
 from tests.discord import APP_ID, TOKEN, WEBHOOK, signed
+from tests.seed import verify_all
 from tests.test_events import TODAY, add_event, add_round, set_fields
 
 SITE = "https://gnl.test"
@@ -179,6 +180,7 @@ def test_a_press_on_sign_up_enters_the_presser(
     """The entrant takes the race the profile carries and the private reply
     reads the player standard."""
     monkeypatch.setenv("FRONTEND_URL", SITE)
+    verify_all()
     send(client, press(event_cards.SIGN_UP, cup))
 
     assert reply(discord_calls) == (
@@ -191,6 +193,20 @@ def test_a_press_on_sign_up_enters_the_presser(
 
     send(client, press(event_cards.SIGN_UP, cup))
     assert reply(discord_calls) == "You are already signed up."
+
+
+def test_a_press_from_an_unverified_player_asks_for_battle_net(
+    client: Client,
+    cup: int,
+    seeded: dict[str, Any],
+    public_key: None,
+    discord_calls: list[tuple[str, str, Any]],
+) -> None:
+    """The button is the player's own cup entry, so it needs a verified main tag."""
+    send(client, press(event_cards.SIGN_UP, cup))
+
+    assert "Verify your battle tag with Battle.net" in reply(discord_calls)
+    assert EventService().get_entrants(cup) == []
 
 
 def test_a_press_on_check_in_stamps_the_entrant(
@@ -228,6 +244,7 @@ def test_a_press_on_a_full_cup_puts_the_presser_on_its_waitlist(
     window stands open."""
     enter(cup, seeded["player_ids"][1])
     set_fields(cup, entrant_cap=1, checkin_opens_minutes=0)
+    verify_all()
 
     send(client, press(event_cards.SIGN_UP, cup))
     assert reply(discord_calls).endswith(event_cards.WAITLIST)

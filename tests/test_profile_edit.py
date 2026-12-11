@@ -1,6 +1,6 @@
 """PUT /user-info: a member edits their own profile, and only their own.
 
-The battle tag is validated.
+The name and the battle tag come from Battle.net, so the edit leaves them alone.
 """
 
 from typing import Any
@@ -42,14 +42,31 @@ def test_a_member_edits_their_own_profile(
     assert resp.json()["battleTag"] == user["battleTag"]
 
 
-def test_a_bad_battle_tag_is_refused(
-    client: Client,
-    seeded: dict[str, Any],
-    member: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_name_and_the_battle_tag_are_not_the_members_to_edit(
+    client: Client, seeded: dict[str, Any], member: dict[str, str]
 ) -> None:
-    monkeypatch.setattr(UserService, "validate_battle_tag", lambda self, tag: False)
-    resp = client.put("/user-info", json={"battleTag": "No#0000"}, headers=member)
+    before = client.get("/users/1").json()
+
+    resp = client.put(
+        "/user-info",
+        json={"name": "Renamed", "battleTag": "Other#0000", "country": "SE"},
+        headers=member,
+    )
+
+    assert resp.status_code == 200, resp.text
+    after = client.get("/users/1").json()
+    assert (after["name"], after["battleTag"]) == (before["name"], before["battleTag"])
+    assert after["country"] == "SE"
+
+
+def test_a_body_of_only_the_name_and_the_tag_is_empty(
+    client: Client, seeded: dict[str, Any], member: dict[str, str]
+) -> None:
+    resp = client.put(
+        "/user-info",
+        json={"name": "Renamed", "battleTag": "Other#0000"},
+        headers=member,
+    )
     assert resp.status_code == 400, resp.text
 
 
