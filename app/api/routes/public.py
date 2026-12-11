@@ -261,7 +261,7 @@ def public_create_user(
     if suggest_id is not None:
         user_service.suggest_person(suggest_id, user.id)
 
-    # The season takes the race the form names, else the profile's
+    # The season takes the form's race, else the profile's; a repeat signup updates it
     closed: str | None = None
     if season_id is not None and enters:
         season_service.add_user_signup(
@@ -269,6 +269,7 @@ def public_create_user(
             [user.id],
             race_value(profile.race or user.race) or Race.RANDOM.value,
             played_as=played_as,
+            update_race=True,
         )
     elif season is not None:
         closed = (

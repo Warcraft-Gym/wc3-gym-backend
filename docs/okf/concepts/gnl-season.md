@@ -4,7 +4,7 @@ title: GNL season
 description: Six drafted teams, five weekly rounds, one fixture per team pairing with captain-drafted series, and a phase that is derived on every read and ends on the admin's close.
 resource: ../../../app/models/season.py
 tags: [events]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-14T04:59:34Z }
 sources:
   - id: season-model
     resource: ../../../app/models/season.py
@@ -73,7 +73,7 @@ The `settings` row `current_gnl_season` names the season the captain check, the 
 
 # Signups and the draft
 
-A member signs up through `POST /signup` with a race and an MMR, once Battle.net has verified their main tag; see [users](../data/tables/users.md). Until the season starts, and while no team holds them, the member takes the signup back with `DELETE /events/{event_id}/signups/me`; after that an admin removes it. The signup row carries `race`, `draft_position` (a hand-set place; null means sort by MMR), `draft_excluded` and `fantasy_tier`; `fantasy_tier_pinned` on the answer is derived from the tier and the season's apply date, never stored. See [user_season_signup](../data/tables/user_season_signup.md). A hand correction to the draft order is a position, never an adjusted MMR. See [the decision](../decisions/draft-order-rerank.md).
+A member signs up through `POST /signup` with a race and an MMR, once Battle.net has verified their main tag; see [users](../data/tables/users.md). A repeat `POST /signup` while the season is `open` with `signups_open` on updates the race of the member's signup row and keeps its `played_as`. An admin's `POST /events/{event_id}/signups` names one race for a list of players and never changes the race of a player already signed up. Until the season starts, and while no team holds them, the member takes the signup back with `DELETE /events/{event_id}/signups/me`; after that an admin removes it. The signup row carries `race`, `draft_position` (a hand-set place; null means sort by MMR), `draft_excluded` and `fantasy_tier`; `fantasy_tier_pinned` on the answer is derived from the tier and the season's apply date, never stored. See [user_season_signup](../data/tables/user_season_signup.md). A hand correction to the draft order is a position, never an adjusted MMR. See [the decision](../decisions/draft-order-rerank.md).
 
 # The round draft
 
