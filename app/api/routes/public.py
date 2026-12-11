@@ -263,7 +263,7 @@ def public_create_user(
     if suggest_id is not None:
         user_service.suggest_person(suggest_id, user.id)
 
-    # Add to season if specified, on the race the form names
+    # Add to season if specified, on the race the form names; a repeat signup updates it
     # A closed or non-open season takes the profile only; an admin may add them
     season_id = data.season_id or entry.get("season_id")
     closed: str | None = None
@@ -275,6 +275,7 @@ def public_create_user(
                 [user.id],
                 user_create.race.value,
                 played_as=user_create.battleTag.strip(),
+                update_race=True,
             )
         else:
             closed = (

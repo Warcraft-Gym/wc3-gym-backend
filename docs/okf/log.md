@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-12
+
+* **Update**: a repeat `POST /signup` to a season that is `open` with `signups_open` on updates the race of the member's signup row and keeps its `played_as`. Once the season has started, the signup race stays. An admin's `POST /events/{event_id}/signups` leaves the race of a player already signed up. [GNL season](concepts/gnl-season.md) states it.
+
 ## 2026-12-10
 
 * **Update**: the daily digest leaves the plan fee out of Vercel usage by its service name, and on any plan but Hobby it shows the last 30 days against the Hobby limits below the credit, in place of the button that posted them. [Scheduled jobs](api/jobs.md) states it.

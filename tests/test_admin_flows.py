@@ -801,6 +801,34 @@ def test_a_signup_records_the_race_it_names(
     }
 
 
+def test_an_admin_add_keeps_the_race_of_a_player_already_signed_up(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    """One race names a list of players, so a player already in the season
+    keeps their own race, even while the season is open."""
+    from app.models.series import Series
+
+    first, second = seeded["player_ids"][:2]
+    season_id = seeded["season_id"]
+    with Session.begin() as session:
+        for series in session.scalars(select(Series)):
+            series.player1_score = series.player2_score = series.date_time = None
+    post(
+        client,
+        auth_headers,
+        f"/events/{season_id}/signups",
+        {"user_ids": [first], "race": "Undead"},
+    )
+    sign_up(client, auth_headers, season_id, [first, second])
+
+    body = get(client, f"/events/{season_id}/signups")
+
+    assert {row["id"]: row["signup_race"] for row in body} == {
+        first: "UD",
+        second: "HU",
+    }
+
+
 def test_a_signup_needs_a_race(
     client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
 ) -> None:
