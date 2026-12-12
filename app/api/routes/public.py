@@ -294,7 +294,8 @@ def public_create_user(
         else:
             closed = (
                 f"Signups for {season.name} are closed. Your profile is saved, but you"
-                " are not in the season. An admin may add you; there is no guarantee."
+                " are not in the season. Ask an admin on Discord to add you. There is"
+                " no guarantee."
             )
 
     # The sync blocks the request; an unchecked tag waits for the daily job

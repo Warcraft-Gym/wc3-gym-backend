@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 
+* **Update**: when `POST /signup` names a season that has started or has `signups_open` off, the message tells the member the next step: "Signups for {name} are closed. Your profile is saved, but you are not in the season. Ask an admin on Discord to add you. There is no guarantee." The answer stays 201 with `signup: "closed"`. [GNL season](concepts/gnl-season.md) states it.
 * **Update**: the membership check `discord.role_for` waits out one 429 from Discord, the seconds Discord names and at most `RETRY_WAIT_LIMIT`, and reads once more. Every other guild read answers a 429 at once. [Discord integration](concepts/discord-integration.md) and [the rate limit decision](decisions/discord-rate-limit.md) state it.
 * **Update**: a repeat `POST /signup` to a season that is `open` with `signups_open` on updates the race of the member's signup row and keeps its `played_as`. Once the season has started, the signup race stays. An admin's `POST /events/{event_id}/signups` leaves the race of a player already signed up. [GNL season](concepts/gnl-season.md) states it.
 * **Update**: `POST /signup` writes a season signup only into a published GNL season that no admin closed. A draft, another kind of event, a closed season or an id that names no event saves the profile and answers 201 with `signup: "closed"` and "No season is taking signups right now. Your profile is saved for the next one." `GET /me` lists only published GNL seasons in `seasons`. [GNL season](concepts/gnl-season.md) and [authentication](api/auth.md) state it.

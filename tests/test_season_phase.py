@@ -31,7 +31,7 @@ from tests.test_player_session import SIGNUP_BODY
 
 CLOSED = (
     "Signups for Season 1 are closed. Your profile is saved, but you are not in"
-    " the season. An admin may add you; there is no guarantee."
+    " the season. Ask an admin on Discord to add you. There is no guarantee."
 )
 NO_SEASON = (
     "No season is taking signups right now. Your profile is saved for the next one."
