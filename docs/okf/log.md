@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-13
+
+* **Add**: `DELETE /events/{event_id}/signups/me` lets a player take back their own GNL signup while the season has not started and no team holds them; a started season or a drafted player answers 409. [user_season_signup](data/tables/user_season_signup.md), [GNL season](concepts/gnl-season.md).
+
 ## 2026-12-10
 
 * **Update**: the daily digest leaves the plan fee out of Vercel usage by its service name, and on any plan but Hobby it shows the last 30 days against the Hobby limits below the credit, in place of the button that posted them. [Scheduled jobs](api/jobs.md) states it.

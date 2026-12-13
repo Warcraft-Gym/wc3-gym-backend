@@ -2047,3 +2047,31 @@ def test_a_lobby_place_write_pins_its_statements(
         response = play(client, auth_headers, lobby, [1, 2, 3, 4])
     assert response.status_code == 200, response.text
     assert tally[0] <= 22
+
+
+def test_a_withdrawal_of_an_own_signup_pins_its_statements(
+    client: Client,
+    league: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DELETE /events/{id}/signups/me on an open season: the season's phase,
+    the identity, the signup, the roster check, the delete and the role sync."""
+    monkeypatch.setattr(UserService, "update_w3c_stats_by_id", lambda self, _: None)
+    score(league["series_played_id"], None, None)
+    schedule(league["series_played_id"], None)
+    headers = member("99")
+    signed = client.post(
+        "/signup",
+        json={"bnet_token": link("P9#1234"), "race": "HU", "country": "DE"},
+        headers=headers,
+    )
+    assert signed.status_code == 201, signed.text
+
+    with count_statements() as tally:
+        response = client.delete(
+            f"/events/{league['season_id']}/signups/me", headers=headers
+        )
+
+    assert response.status_code == 204, response.text
+    assert tally[0] <= 21

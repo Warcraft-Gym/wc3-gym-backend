@@ -47,6 +47,7 @@ from app.models.season import (
 from app.models.team import Team
 from app.models.team_season import DBTeamSeason
 from app.models.user import User, UserListPublic
+from app.models.user_team_season import DBUserTeamSeason
 from app.services import ladder_maps
 from app.services.ladder import _w3c_seasons_for, mmr_on
 from app.services.maps import MapService
@@ -612,6 +613,33 @@ class SeasonService:
             return Race.from_text(race)
         except ValueError as error:
             raise BadRequestError(str(error)) from None
+
+    def withdraw_own_signup(self, season_id: int, user_id: int) -> None:
+        """A player takes back their own signup while the season has not
+        started and no team holds them; an admin removes any other."""
+        if self.get(season_id).phase != "open":
+            raise ApiError(
+                409, {"error": "The season has started; an admin removes a signup now"}
+            )
+        with Session.begin() as session:
+            signup = session.get(
+                DBUserSeasonSignup, {"season_id": season_id, "user_id": user_id}
+            )
+            if signup is None:
+                raise NotFoundError("You are not signed up for this season")
+            drafted = session.scalar(
+                select(col(DBUserTeamSeason.team_id))
+                .where(
+                    col(DBUserTeamSeason.season_id) == season_id,
+                    col(DBUserTeamSeason.user_id) == user_id,
+                )
+                .limit(1)
+            )
+            if drafted is not None:
+                raise ApiError(
+                    409, {"error": "A team holds you; an admin removes a signup now"}
+                )
+            session.delete(signup)
 
     def remove_user_signup(self, season_id: int, user_ids: list[int]) -> SeasonPublic:
         with Session.begin() as session:

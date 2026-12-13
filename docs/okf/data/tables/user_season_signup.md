@@ -4,7 +4,7 @@ title: user_season_signup
 description: "One GNL signup: a player registered for one season on one race, with the draft order and fantasy tier an admin sets."
 resource: ../../../../app/models/relationships.py
 tags: [teams, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-05T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T12:00:00Z }
 verified: { by: process:test_okf, at: 2026-09-24T09:51:01Z }
 sources:
   - id: model
@@ -39,3 +39,4 @@ Primary key (`user_id`, `season_id`). Foreign keys: `user_id` to [users](users.m
 - `fantasy_tier_pinned` on the payload is derived: true when `fantasy_tier` is set and the season has `fantasy_tiers_applied_at`. Nothing stores it.
 - A hand correction to the draft order is a position, never an adjusted MMR. See [the decision](../../decisions/draft-order-rerank.md) and [GNL season](../../concepts/gnl-season.md).
 - The `gnl_participant` Discord role reads these rows.
+- A player takes back their own row with `DELETE /events/{event_id}/signups/me` while the season reads `open` and no [user_team_season](user_team_season.md) row holds them in it; the profile stays and the roles sync. A started season or a drafted player answers 409, no row 404. An admin removes any row with `DELETE /events/{event_id}/signups`.
