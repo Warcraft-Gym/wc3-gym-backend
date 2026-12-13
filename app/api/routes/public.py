@@ -2,7 +2,7 @@ import logging
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy.orm import joinedload
@@ -421,6 +421,16 @@ def add_player_block(
 ) -> UserBlockPublic:
     """Add a repeating block: local hours on some weekdays, in the player's zone."""
     return service.add_block(player[1].id, data)
+
+
+@router.put("/player-blocks/repeating")
+def replace_player_blocks(
+    data: Annotated[list[UserBlockCreate], Body(max_length=50)],
+    player: DashboardPlayer,
+    service: SoftBlockServiceDep,
+) -> list[UserBlockPublic]:
+    """Replace every repeating block of the player in one write; [] clears them."""
+    return service.replace_blocks(player[1].id, data)
 
 
 @router.put("/player-blocks/repeating/{block_id}")

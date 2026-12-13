@@ -12,7 +12,7 @@ The 71 tables, one concept each. A concept's `# Schema` lists every column; `tes
 * [organizer_grant](organizer_grant.md) - One Discord account that may create small events, granted by an admin directly or by approving the account's request.
 * [organizer_request](organizer_request.md) - One member's open request to become an organizer; an admin's approval or decline deletes it.
 * [settings](settings.md) - One key-value row per runtime setting an admin edits, including the two season pointers and the Discord channel ids.
-* [user_block](user_block.md) - One standing weekly block of a player, as local wall-clock times on a set of weekdays; a soft hint that informs scheduling and never constrains it.
+* [user_block](user_block.md) - One standing weekly block of a player, hours outside their play times as local wall-clock times on a set of weekdays; a soft hint that informs scheduling and never constrains it.
 * [user_busy](user_busy.md) - One one-off busy range of a player, as whole local days with both ends included; a soft hint like a weekly block.
 
 # Leagues and events

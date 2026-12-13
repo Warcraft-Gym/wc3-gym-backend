@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as OrmSession
 from sqlmodel import col
 
@@ -65,6 +65,23 @@ class SoftBlockService:
         with Session.begin() as session:
             row = _add(session, UserBlock(user_id=user_id, **data.model_dump()))
             return UserBlockPublic.model_validate(row)
+
+    def replace_blocks(
+        self, user_id: int, rows: list[UserBlockCreate]
+    ) -> list[UserBlockPublic]:
+        """Swap every repeating block of one player for these, in one write.
+
+        The page asks when a player can play and sends the hours outside them,
+        so the whole week is written at once; an empty list clears it, and a
+        refused row leaves the old week standing.
+        """
+        with Session.begin() as session:
+            session.execute(delete(UserBlock).where(col(UserBlock.user_id) == user_id))
+            made = [
+                _add(session, UserBlock(user_id=user_id, **row.model_dump()))
+                for row in rows
+            ]
+            return [UserBlockPublic.model_validate(row) for row in made]
 
     def update_block(
         self, user_id: int, block_id: int, data: UserBlockUpdate

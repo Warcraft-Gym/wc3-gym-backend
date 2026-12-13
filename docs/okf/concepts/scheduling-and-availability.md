@@ -1,10 +1,10 @@
 ---
 type: Domain Concept
 title: Scheduling and availability
-description: A player answers whether they can play a round, keeps soft blocks that inform but never constrain, and a pair's shared free time and each player's blocked time are read as intervals, for a series and before one exists.
+description: A player answers whether they can play a round, states the hours they can usually play, stored as soft blocks that inform but never constrain, and a pair's shared free time and each player's blocked time are read as intervals, for a series and before one exists.
 resource: ../../../app/services/availability.py
 tags: [events, scheduling]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-16T18:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-07T10:25:00Z }
 sources:
   - id: availability
     resource: ../../../app/services/availability.py
@@ -28,11 +28,11 @@ The question "can you play?" belongs to a round, never to "every week". A round 
 
 One write answers every round of the event that has not ended, for one player: `PUT /player-availability/all` for the player themselves, `PUT /events/{event_id}/teams/{team_id}/availability/all` for their captain or an admin. It takes the same permissions as the single-round writers, writes the rounds in one transaction, and a null answer clears those same rounds again. A player's own write leaves out the rounds whose check-in has closed to them, so an early close never refuses the whole write. Both answer the player's rows for the event, as the single-round writers do.
 
-# Ask when someone cannot play
+# Ask when a player can play
 
-The league ran the obvious design, a weekly poll of best times, for many seasons and dropped it: a statement of when someone cannot play is a fact, and a statement of when they are free is not. So the app asks for blocks, and blank means fully open.
+A player states once, not per round, the hours they can usually play: weekly play times, and runs of days away. The page stores the hours outside the play times as weekly blocks (`user_block`) and the days away as `user_busy`, and every reader below works on those. A player with no block is fully open, so a player who entered no play times reads as open. `PUT /player-blocks/repeating` replaces a player's whole week of blocks in one transaction, and an empty list clears it; a refused row leaves the old week standing. See [the decision](../decisions/availability-blocklist.md).
 
-What follows, each learned the hard way:
+The rules:
 
 - No "preferred" state anywhere.
 - No inference from ladder activity; absence of a game says nothing.
@@ -40,6 +40,7 @@ What follows, each learned the hard way:
 - A block stores local wall-clock time and an IANA zone, never a UTC mask, so daylight saving does not shift it. `app/core/free_time.py` resolves a local time the way RFC 5545 does.
 - Half-hour resolution for the mask; the picker steps by the hour.
 - Blocks inform, never constrain. A block never writes a round answer, never reorders a pairing and never refuses a proposed time. When a player's blocks cover a whole round window, the page shows one hint with one button to confirm.
+- The hours are a guide. Two players whose hours do not meet agree on a time outside them, and the schedule write takes any time.
 
 # Free time of a series
 

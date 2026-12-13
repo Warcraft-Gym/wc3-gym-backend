@@ -215,6 +215,101 @@ def test_a_player_cannot_change_another_players_blocks(
     ]
 
 
+EVENINGS = {"weekdays": 31, "start_local": "00:00", "end_local": "19:00"}
+WEEKEND = {"weekdays": 96, "start_local": "23:00", "end_local": "10:00"}
+
+
+def test_a_player_replaces_the_whole_week_in_one_write(
+    client: Client, seeded: dict[str, Any], member: Callable[..., dict[str, str]]
+) -> None:
+    set_zone(seeded["player_ids"][0], "Europe/London")
+    headers = member()
+    add_block(client, headers)
+
+    resp = client.put(
+        "/player-blocks/repeating", json=[EVENINGS, WEEKEND], headers=headers
+    )
+
+    assert resp.status_code == 200, resp.text
+    week = resp.json()
+    assert [
+        (row["weekdays"], row["start_local"], row["end_local"]) for row in week
+    ] == [
+        (31, "00:00:00", "19:00:00"),
+        (96, "23:00:00", "10:00:00"),
+    ]
+    assert client.get("/player-blocks", headers=headers).json()["repeating"] == week
+
+
+def test_an_empty_week_clears_the_blocks_and_needs_no_timezone(
+    client: Client, seeded: dict[str, Any], member: Callable[..., dict[str, str]]
+) -> None:
+    set_zone(seeded["player_ids"][0], "Europe/London")
+    headers = member()
+    add_block(client, headers)
+    set_zone(seeded["player_ids"][0], None)
+
+    resp = client.put("/player-blocks/repeating", json=[], headers=headers)
+
+    assert (resp.status_code, resp.json()) == (200, [])
+    assert client.get("/player-blocks", headers=headers).json()["repeating"] == []
+
+
+@pytest.mark.parametrize(
+    "zone,week,error",
+    [
+        (
+            "Europe/London",
+            [EVENINGS, WORK | {"end_local": "09:00"}],
+            "A block must end at a different time than it starts",
+        ),
+        (None, [EVENINGS], "Set your timezone before you add a block"),
+    ],
+)
+def test_a_refused_week_keeps_the_old_one(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    zone: str | None,
+    week: list[dict[str, Any]],
+    error: str,
+) -> None:
+    set_zone(seeded["player_ids"][0], "Europe/London")
+    headers = member()
+    old = add_block(client, headers)
+    set_zone(seeded["player_ids"][0], zone)
+
+    resp = client.put("/player-blocks/repeating", json=week, headers=headers)
+
+    assert (resp.status_code, resp.json()) == (400, {"error": error})
+    assert client.get("/player-blocks", headers=headers).json()["repeating"] == [old]
+
+
+def test_a_week_of_more_than_fifty_rows_is_refused(
+    client: Client, seeded: dict[str, Any], member: Callable[..., dict[str, str]]
+) -> None:
+    set_zone(seeded["player_ids"][0], "Europe/London")
+
+    resp = client.put("/player-blocks/repeating", json=[WORK] * 51, headers=member())
+
+    assert resp.status_code == 422, resp.text
+
+
+def test_a_replace_leaves_another_players_blocks_alone(
+    client: Client, seeded: dict[str, Any], member: Callable[..., dict[str, str]]
+) -> None:
+    set_zone(seeded["player_ids"][0], "Europe/London")
+    set_zone(seeded["player_ids"][1], "Europe/Berlin")
+    mine = add_block(client, member("1"))
+
+    resp = client.put("/player-blocks/repeating", json=[EVENINGS], headers=member("2"))
+
+    assert resp.status_code == 200, resp.text
+    assert client.get("/player-blocks", headers=member("1")).json()["repeating"] == [
+        mine
+    ]
+
+
 def test_an_admin_reads_any_players_blocks_and_a_member_does_not(
     client: Client,
     seeded: dict[str, Any],
