@@ -218,3 +218,90 @@ def test_an_unverified_player_enters_a_season_once_battle_net_verifies_them(
     with Session() as session:
         signup = session.get(DBUserSeasonSignup, key)
         assert signup is not None and signup.played_as == "P1#1111"
+
+
+def _open_season(seeded: dict[str, Any]) -> None:
+    """The seeded season reads open once its one played series is undone."""
+    score(seeded["series_played_id"], None, None)
+    schedule(seeded["series_played_id"], None)
+
+
+def test_a_player_withdraws_their_own_signup_before_the_season_starts(
+    client: Client,
+    seeded: dict[str, Any],
+    signup_ready: None,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    """No team holds the new player yet: the signup goes, the profile stays,
+    and the player can sign up again."""
+    _open_season(seeded)
+    headers = member("99")
+    signed = client.post("/signup", json=SIGNUP_BODY, headers=headers)
+    assert signed.status_code == 201, signed.text
+    key = {"user_id": signed.json()["id"], "season_id": seeded["season_id"]}
+
+    resp = client.delete(f"/events/{seeded['season_id']}/signups/me", headers=headers)
+
+    assert resp.status_code == 204, resp.text
+    with Session() as session:
+        assert session.get(DBUserSeasonSignup, key) is None
+    assert client.get(f"/users/{key['user_id']}").status_code == 200
+    again = client.post("/signup", json=SIGNUP_BODY, headers=headers)
+    assert again.status_code == 201, again.text
+    with Session() as session:
+        assert session.get(DBUserSeasonSignup, key) is not None
+
+
+def test_a_drafted_player_cannot_withdraw_their_signup(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+) -> None:
+    """P1 plays for a team of the season, so only an admin takes the signup back."""
+    _open_season(seeded)
+    key = {"user_id": seeded["player_ids"][0], "season_id": seeded["season_id"]}
+    with Session.begin() as session:
+        session.add(DBUserSeasonSignup(**key, race="HU"))
+
+    resp = client.delete(
+        f"/events/{seeded['season_id']}/signups/me", headers=member("1")
+    )
+
+    assert resp.status_code == 409, resp.text
+    with Session() as session:
+        assert session.get(DBUserSeasonSignup, key) is not None
+
+
+def test_a_started_season_keeps_the_signup(
+    client: Client,
+    seeded: dict[str, Any],
+    signup_ready: None,
+    member: Callable[..., dict[str, str]],
+) -> None:
+    """Once a series is played the season has started: the withdrawal is refused."""
+    _open_season(seeded)
+    headers = member("99")
+    signed = client.post("/signup", json=SIGNUP_BODY, headers=headers)
+    assert signed.status_code == 201, signed.text
+    score(seeded["series_played_id"], 2, 1)
+
+    resp = client.delete(f"/events/{seeded['season_id']}/signups/me", headers=headers)
+
+    assert resp.status_code == 409, resp.text
+    key = {"user_id": signed.json()["id"], "season_id": seeded["season_id"]}
+    with Session() as session:
+        assert session.get(DBUserSeasonSignup, key) is not None
+
+
+def test_a_player_not_signed_up_has_nothing_to_withdraw(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+) -> None:
+    _open_season(seeded)
+
+    resp = client.delete(
+        f"/events/{seeded['season_id']}/signups/me", headers=member("2")
+    )
+
+    assert resp.status_code == 404, resp.text

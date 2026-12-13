@@ -293,6 +293,23 @@ def public_create_user(
     return user.to_dict()
 
 
+@router.delete("/events/{event_id}/signups/me", status_code=204, tags=["events"])
+def withdraw_own_signup(
+    event_id: int,
+    user_service: UserServiceDep,
+    season_service: SeasonServiceDep,
+    entry: Identity,
+) -> None:
+    """The member takes back their own signup to a season that has not
+    started, while no team holds them; the profile stays."""
+    user_id = user_service.id_by_discord_id(str(entry.get("discord_id")))
+    if user_id is None:
+        raise NotFoundError("No profile for this account")
+    season_service.withdraw_own_signup(event_id, user_id)
+    # A signup earns roles, so taking it back gives them back as well
+    discord_roles.sync([user_id])
+
+
 @router.get("/player-series")
 def get_player_series(
     user_service: UserServiceDep,
