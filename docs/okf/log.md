@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-14
+
+* **Update**: a repeat `POST /signup` while the season is `open` with `signups_open` on updates the race of the member's signup row and keeps its `played_as`. An admin's `POST /events/{event_id}/signups` never changes the race of a player already signed up. [GNL season](concepts/gnl-season.md) states it.
+
 ## 2026-12-13
 
 * **Add**: `DELETE /events/{event_id}/signups/me` lets a player take back their own GNL signup while the season has not started and no team holds them; a started season or a drafted player answers 409. [user_season_signup](data/tables/user_season_signup.md), [GNL season](concepts/gnl-season.md).
