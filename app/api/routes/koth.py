@@ -112,7 +112,9 @@ def create_signup(data: KothSignupRequest) -> KothSignupPublic:
     if not data.twitch_username or not data.battle_tag:
         raise BadRequestError("Missing required fields")
     signups = legacy.create_signups(
-        battle_tag=data.battle_tag, races=[data.race] if data.race else None
+        battle_tag=data.battle_tag,
+        races=[data.race] if data.race else None,
+        walk_in=True,
     )
     return signups[0]
 

@@ -44,6 +44,7 @@ from app.services import stage_engine
 from app.services.battle_tags import person_by_tag
 from app.services.events import (
     EventService,
+    _hold_known_tag,
     _stats_for,
     _users_for,
     archived_filter,
@@ -167,11 +168,13 @@ def create_signups(
     races: list[str] | None = None,
     event_id: int | None = None,
     channel: SignupChannel = SignupChannel.twitch,
+    walk_in: bool = False,
 ) -> list[KothSignupPublic]:
     """Enter one player in a night; his entrants are the list the old route gave.
 
     A night holds one entrant per race, so a body naming several races writes
-    one row per race.
+    one row per race. A walk-in types its own tag, so a new tag is held to the
+    W3Champions check first.
     """
     with Session.begin() as session:
         event_id = (
@@ -179,6 +182,8 @@ def create_signups(
             if event_id is None
             else ident(_night(session, event_id))
         )
+    if walk_in:
+        _hold_known_tag(battle_tag)
     for race in races or [None]:
         nightbot.enter(event_id, battle_tag, race, channel)
     return _mine(event_id, battle_tag)
