@@ -171,6 +171,8 @@ def no_third_party_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     method again, and one that forgets fails here instead of on the network."""
     # Every sync asks for the flag of a player with no country; it shows none
     monkeypatch.setattr(W3CService, "country", lambda self, bnet_name: None)
+    # A walk-in's new tag is asked about first; no answer takes the signup
+    monkeypatch.setattr(W3CService, "knows_player", lambda self, bnet_name: None)
 
     def refuse(self: requests.Session, method: str, url: str, **kwargs: object) -> None:
         raise AssertionError(f"the test called out to {method} {url}")

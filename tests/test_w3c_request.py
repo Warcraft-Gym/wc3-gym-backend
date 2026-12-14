@@ -15,6 +15,9 @@ import requests
 from app.core.exceptions import W3CThrottledError
 from app.services.w3c import REQUEST_TIMEOUT, W3CService
 
+# The real tag check; the suite's guard stands in for it on the class
+KNOWS_PLAYER = W3CService.knows_player
+
 
 class FakeResponse:
     def __init__(
@@ -37,7 +40,7 @@ def answer(
     def fake_request(
         self: requests.Session, method: str, url: str, **kwargs: object
     ) -> FakeResponse:
-        sent.update(kwargs)
+        sent.update(kwargs, url=url)
         return response
 
     monkeypatch.setattr(requests.Session, "request", fake_request)
@@ -105,3 +108,59 @@ def test_a_503_without_retry_after_stays_an_ordinary_failure(
     with pytest.raises(Exception, match="status code 503") as failure:
         W3CService().send_request(url="https://example.test/p")
     assert not isinstance(failure.value, W3CThrottledError)
+
+
+def real_tag_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put the real tag check back, so it reaches the faked session."""
+    monkeypatch.setattr(W3CService, "knows_player", KNOWS_PLAYER)
+    monkeypatch.setenv("W3C_URL", "https://example.test/api")
+
+
+@pytest.mark.parametrize(
+    "status,headers,known",
+    [
+        (200, {}, True),
+        (404, {}, False),
+        (500, {}, None),
+        (429, {}, None),
+        (503, {"Retry-After": "30"}, None),
+    ],
+)
+def test_the_tag_check_answers_known_unknown_or_no_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    headers: dict[str, str],
+    known: bool | None,
+) -> None:
+    """Only 200 and 404 are answers; a throttle or any other status is none."""
+    real_tag_check(monkeypatch)
+    sent = answer(monkeypatch, FakeResponse(status_code=status, headers=headers))
+
+    assert W3CService(timeout=5.0).knows_player("Alpha#2222") is known
+    assert sent["timeout"] == 5.0
+    # The `#` travels encoded, or W3Champions reads the tag as `Alpha` alone
+    assert sent["url"] == "https://example.test/api/players/Alpha%232222"
+    assert sent["allow_redirects"] is False
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.exceptions.Timeout("read timed out"),
+        requests.exceptions.ConnectionError("connection refused"),
+    ],
+)
+def test_the_tag_check_answers_no_answer_on_a_network_failure(
+    monkeypatch: pytest.MonkeyPatch, failure: requests.exceptions.RequestException
+) -> None:
+    """A signup must not fail because W3Champions is down, so this never raises."""
+    real_tag_check(monkeypatch)
+
+    def fake_request(
+        self: requests.Session, method: str, url: str, **kwargs: object
+    ) -> None:
+        raise failure
+
+    monkeypatch.setattr(requests.Session, "request", fake_request)
+
+    assert W3CService().knows_player("Alpha#2222") is None

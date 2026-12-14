@@ -24,6 +24,7 @@ from app.models.user import User
 from app.services.events import (
     EventService,
     _by_battle_tag,
+    _hold_known_tag,
     _stats_for,
 )
 from app.services.koth.night import taking_signups
@@ -76,6 +77,7 @@ def _sign_up(twitch: str, battletag: str, race: str | None) -> str:
     """Enter the battle tag in tonight's night; answer the sentence chat reads."""
     with Session.begin() as session:
         event_id = ident(taking_signups(session))
+    _hold_known_tag(battletag)
     chosen = enter(event_id, battletag, race)
 
     with Session.begin() as session:

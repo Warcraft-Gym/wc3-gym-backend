@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm.attributes import instance_state
 from sqlmodel import col
 
-from app.core.battle_tags import has_login
+from app.core.battle_tags import fold, has_login
 from app.core.checkin_hint import (
     availability_hints,
     checkin_refusal,
@@ -114,6 +114,7 @@ from app.models.team_season import DBTeamSeason
 from app.models.team_summary import TeamSummaryPublic
 from app.models.types import utcnow
 from app.models.user import User, UserSummaryPublic
+from app.models.user_battle_tag import UserBattleTag
 from app.models.user_team_season import DBUserTeamSeason
 from app.models.w3c_stats import W3CStats, W3CStatsPublic
 from app.services import (
@@ -127,9 +128,11 @@ from app.services import (
     organizers,
     stage_engine,
 )
-from app.services.battle_tags import active_row, attach_tag, person_by_tag
+from app.services.battle_tags import FOLDED_TAG, active_row, attach_tag, person_by_tag
 from app.services.series_rules import hold_pool
+from app.services.settings import SettingsService
 from app.services.users import summary_loads
+from app.services.w3c import W3CService
 from app.services.w3c_refresh import refresh_rating
 from app.services.w3c_stats import (
     in_window,
@@ -890,6 +893,18 @@ class EventService:
     ) -> EventEntrantPublic:
         """Sign the caller up, or the team the caller captains."""
         _refresh_for(event_id, data, claims)
+        if data.battle_tag and data.team_id is None and data.race is not None:
+            with Session.begin() as session:
+                event = _event(session, event_id)
+                # Closed signups, a draft and a team cup refuse first, and ask nothing
+                walk_in = (
+                    event.signup_policy is SignupPolicy.anyone
+                    and event.signups_open
+                    and event.published
+                    and not (event.kind is EventKind.cup and event.team_size)
+                )
+            if walk_in:
+                _hold_known_tag(data.battle_tag)
         with Session.begin() as session:
             event = _event(session, event_id)
             if not _signups_open(event, phase_of(session, event)):
@@ -2530,6 +2545,45 @@ def _by_battle_tag(session: OrmSession, battle_tag: str, race: Race) -> User:
     session.add(user)
     attach_tag(session, user, tag, "signup")
     return user
+
+
+def _hold_known_tag(battle_tag: str) -> None:
+    """Refuse a walk-in's new tag when W3Champions does not know it.
+
+    A self-service door calls this before the transaction that writes the
+    player, so the ask holds no transaction open. A tag a player holds is never
+    asked about, and a tag of the wrong shape is left to `_by_battle_tag`. No
+    answer from W3Champions refuses nothing, so a signup never fails while it
+    is down. When exactly one player holds a tag of the same name before the
+    `#`, the refusal names that player's tag.
+    """
+    # The KOTH module reads this one, so the import waits until the call
+    from app.services.koth.signup import SYNC_TIMEOUT
+
+    tag = battle_tag.strip()
+    if BATTLE_TAG.fullmatch(tag) is None:
+        return
+    with Session.begin() as session:
+        if person_by_tag(session, tag) is not None:
+            return
+    w3c = W3CService(settings_app_service=SettingsService(), timeout=SYNC_TIMEOUT)
+    if w3c.knows_player(tag) is not False:
+        return
+    named = fold(tag.split("#")[0]) + "#"
+    with Session.begin() as session:
+        rows = session.scalars(
+            select(UserBattleTag)
+            .where(func.substr(FOLDED_TAG, 1, len(named)) == named)
+            .order_by(col(UserBattleTag.id))
+        ).all()
+        # The one holder's active tag of that name, else their oldest one
+        other = (
+            next((row.tag for row in rows if row.is_active), rows[0].tag)
+            if len({row.user_id for row in rows}) == 1
+            else None
+        )
+    hint = f"Did you mean {other}?" if other else "Check the number after the #."
+    raise BadRequestError(f"W3Champions does not know {tag}. {hint}")
 
 
 def _stats_for(

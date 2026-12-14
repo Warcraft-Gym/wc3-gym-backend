@@ -108,6 +108,23 @@ class W3CService:
             logger.debug(f"Player validation failed for {bnet_name}: {e!s}")
             return False
 
+    def knows_player(self, bnet_name: str) -> bool | None:
+        """Whether W3Champions knows this battle tag: True on 200, False on 404.
+
+        Any other answer is no answer, None: a timeout, a network error, a
+        throttle or another status. It never raises for those.
+        """
+        url = f"{self.base_url()}/players/{urllib.parse.quote(bnet_name, safe='')}"
+        try:
+            # A redirect is no answer, so only a plain 404 refuses a player
+            response = _session.get(url, timeout=self.timeout, allow_redirects=False)
+        except requests.exceptions.RequestException as error:
+            logger.info(f"W3Champions gave no answer about {bnet_name}: {error!s}")
+            return None
+        if response.status_code == 404:
+            logger.info(f"W3Champions does not know {bnet_name}")
+        return {200: True, 404: False}.get(response.status_code)
+
     def participated_seasons(self, bnet_name: str) -> list[int]:
         """The W3C seasons the player took part in on the main gateway."""
         found = self.send_request(

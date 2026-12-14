@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-14
+
+* **Update**: the self signup of an `anyone` event, the Twitch chat command and the old open `POST /koth/signups` ask W3Champions about a battle tag no player holds before they write it. A tag W3Champions does not know answers 400 and writes nothing, and no answer from W3Champions takes the signup. [The events module](concepts/events-module.md) and [KOTH night](concepts/koth.md) state it.
+
 ## 2026-12-13
 
 * **Add**: `DELETE /events/{event_id}/signups/me` lets a player take back their own GNL signup while the season has not started and no team holds them; a started season or a drafted player answers 409. [user_season_signup](data/tables/user_season_signup.md), [GNL season](concepts/gnl-season.md).
