@@ -1,7 +1,7 @@
 """What the app asks a login about the accounts it may hold.
 
 A `suggest` row names an earlier player (`person_id`, no login) who may be
-the login that holds `tag`, or the login `user_id` names. The login answers
+the login `user_id` names, else the login that holds `tag`. The login answers
 once: accepted joins the player, dismissed closes it. A `taken` row tells
 `user_id` that another login verified `tag` on Battle.net and took it.
 """
@@ -29,7 +29,8 @@ class LinkPrompt(DBModel, table=True):
     )
     tag: str | None = Field(default=None, max_length=50)
     # sheet: the sheet's tag, which a login holds unverified; probable: a
-    # name-search guess; discord: the sheet's Discord name; bnet: a verify
+    # name-search guess; discord: the sheet's Discord name; bnet: a verify;
+    # name: a walk-in signup's tag name matches the login `user_id`
     reason: str = Field(max_length=10)
     created_at: Annotated[datetime, AwareUTC] = Field(
         default_factory=utcnow, sa_type=UTCDateTime

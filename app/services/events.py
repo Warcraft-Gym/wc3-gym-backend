@@ -124,6 +124,7 @@ from app.services import (
     cup_recurrence,
     cup_rounds,
     cup_waitlist,
+    link_prompts,
     organizers,
     stage_engine,
 )
@@ -2529,6 +2530,7 @@ def _by_battle_tag(session: OrmSession, battle_tag: str, race: Race) -> User:
     )
     session.add(user)
     attach_tag(session, user, tag, "signup")
+    link_prompts.suggest_namesake(session, user, tag)
     return user
 
 

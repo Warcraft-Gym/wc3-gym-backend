@@ -3,10 +3,12 @@
 Only a tag Battle.net verified joins an earlier player to a login unasked. A
 login holding the sheet's tag unverified, a name-search guess, or the sheet's
 Discord name gets a suggestion it answers once; a player two logins could be
-is suggested to neither. An admin moving a tag never makes it verified.
+is suggested to neither. An admin moving a tag never makes it verified. A
+new walk-in tag whose name one member carries is suggested to that member.
 """
 
 import io
+import itertools
 from collections.abc import Callable
 from typing import Any
 
@@ -15,7 +17,7 @@ from sqlalchemy import select
 from sqlmodel import col
 
 from app.core.db import Session
-from app.models.enums import Race
+from app.models.enums import EventKind, Race, SignupPolicy
 from app.models.link_prompt import LinkPrompt
 from app.models.relationships import DBUserSeasonSignup
 from app.models.user import User
@@ -23,6 +25,8 @@ from app.models.user_battle_tag import UserBattleTag
 from app.services.link_prompts import suggest
 from tests.conftest import write_workbook
 from tests.test_battlenet_link import finish
+from tests.test_event_entrants import sign_up
+from tests.test_events import add_event
 from tests.test_season_import import SHEETS, _post
 from tests.test_tag_routes import no_login_person
 
@@ -155,9 +159,13 @@ def test_an_admin_move_leaves_the_tag_unverified(
     }
 
 
-def _login(discord_id: str, tag: str, account: str | None = None) -> int:
+def _login(
+    discord_id: str, tag: str, account: str | None = None, name: str | None = None
+) -> int:
     with Session.begin() as session:
-        user = User(name=f"login{discord_id}", discordId=discord_id, race=Race.HU)
+        user = User(
+            name=name or f"login{discord_id}", discordId=discord_id, race=Race.HU
+        )
         session.add(user)
         session.flush()
         assert user.id is not None
@@ -312,3 +320,138 @@ def test_a_reimport_after_dismiss_reuses_the_earlier_player(
 
     assert _people_named("P1") == 1
     assert _prompts(client, member("900")) == []
+
+
+_NIGHTS = itertools.count(1)
+
+
+def _walk_in(client: Client, tag: str) -> int:
+    """A guest signs the tag up to a new open KOTH night; the row it enters."""
+    event = add_event(
+        kind=EventKind.koth,
+        signup_policy=SignupPolicy.anyone,
+        name=f"Night {next(_NIGHTS)}",
+    )
+    resp = sign_up(client, event, verify=False, battle_tag=tag, race="NE")
+    assert resp.status_code == 201, resp.text
+    return resp.json()["user"]["id"]
+
+
+def _rows() -> list[tuple[str, str, int | None, str | None, int | None, bool]]:
+    """Every prompt row: kind, reason, user_id, tag, person_id, open."""
+    with Session() as session:
+        return [
+            (p.kind, p.reason, p.user_id, p.tag, p.person_id, p.closed_at is None)
+            for p in session.scalars(select(LinkPrompt).order_by(col(LinkPrompt.id)))
+        ]
+
+
+def test_a_walk_in_on_a_members_name_is_suggested_and_accepting_joins(
+    client: Client, member: Callable[..., dict[str, str]]
+) -> None:
+    alpha = _login("901", "Alpha#1111", name="Alpha")
+
+    walk_in = _walk_in(client, "Alpha#2222")
+
+    assert _rows() == [("suggest", "name", alpha, "Alpha#2222", walk_in, True)]
+    [prompt] = _prompts(client, member("901"))
+    assert (prompt["kind"], prompt["tag"], prompt["person_id"], prompt["name"]) == (
+        "suggest",
+        "Alpha#2222",
+        walk_in,
+        "Alpha",
+    )
+    resp = client.post(
+        f"/users/me/prompts/{prompt['id']}",
+        json={"accept": True},
+        headers=member("901"),
+    )
+    assert resp.status_code == 200, resp.text
+    assert {t["tag"] for t in resp.json()["tags"]} == {"Alpha#1111", "Alpha#2222"}
+    with Session() as session:
+        assert session.get(User, walk_in) is None
+
+
+def test_a_walk_in_no_member_is_named_for_writes_nothing(client: Client) -> None:
+    _login("901", "Delta#1111", name="Delta")
+
+    _walk_in(client, "Alpha#2222")
+
+    assert _rows() == []
+
+
+def test_a_walk_in_two_members_are_named_for_writes_nothing(client: Client) -> None:
+    _login("901", "Alpha#1111", name="Alpha")
+    _login("902", "Alpha#3333", name="Delta")
+
+    _walk_in(client, "Alpha#2222")
+
+    assert _rows() == []
+
+
+def test_a_walk_in_named_for_a_player_with_no_login_writes_nothing(
+    client: Client,
+) -> None:
+    no_login_person("Alpha#1111", "Alpha")
+
+    _walk_in(client, "Alpha#2222")
+
+    assert _rows() == []
+
+
+def test_a_walk_in_name_matches_its_wildcards_as_text(client: Client) -> None:
+    _login("901", "Abcd#1111", name="Delta")
+
+    _walk_in(client, "Ab_d#2222")
+
+    assert _rows() == []
+
+
+def test_a_walk_in_finds_the_member_through_a_tag_they_hold(
+    client: Client, member: Callable[..., dict[str, str]]
+) -> None:
+    alpha = _login("901", "Bravo#111", name="Alpha")
+
+    walk_in = _walk_in(client, "Bravo#222")
+
+    assert _rows() == [("suggest", "name", alpha, "Bravo#222", walk_in, True)]
+    [prompt] = _prompts(client, member("901"))
+    assert (prompt["tag"], prompt["person_id"]) == ("Bravo#222", walk_in)
+
+
+def test_a_walk_in_finds_the_member_through_their_name_alone(client: Client) -> None:
+    alpha = _login("901", "Zulu#1111", name="Alpha")
+
+    walk_in = _walk_in(client, "Alpha#2222")
+
+    assert _rows() == [("suggest", "name", alpha, "Alpha#2222", walk_in, True)]
+
+
+def test_a_walk_in_name_that_only_starts_a_members_tag_writes_nothing(
+    client: Client,
+) -> None:
+    _login("901", "Alpha#1111", name="Delta")
+
+    _walk_in(client, "Al#2222")
+
+    assert _rows() == []
+
+
+def test_a_known_walk_in_tag_writes_no_second_prompt_and_not_me_stays_closed(
+    client: Client, member: Callable[..., dict[str, str]]
+) -> None:
+    alpha = _login("901", "Alpha#1111", name="Alpha")
+    walk_in = _walk_in(client, "Alpha#2222")
+
+    assert _walk_in(client, "Alpha#2222") == walk_in
+    [prompt] = _prompts(client, member("901"))
+    resp = client.post(
+        f"/users/me/prompts/{prompt['id']}",
+        json={"accept": False},
+        headers=member("901"),
+    )
+    assert resp.status_code == 200, resp.text
+    assert _prompts(client, member("901")) == []
+    assert _walk_in(client, "Alpha#2222") == walk_in
+
+    assert _rows() == [("suggest", "name", alpha, "Alpha#2222", walk_in, False)]

@@ -3,7 +3,8 @@
 An earlier player is a person with no login, usually from a season sheet.
 Only a tag Battle.net verified on a login joins such a player without asking.
 A weaker hint (the sheet's tag on an unverified login tag, a name-search guess,
-the sheet's Discord name) is a suggestion the login accepts or dismisses once.
+the sheet's Discord name, a walk-in tag named after the login) is a suggestion
+the login accepts or dismisses once.
 A claim (the login types the tag) joins at once, unverified.
 
 The functions take the caller's session, so they join its transaction.
@@ -49,7 +50,8 @@ def suggest(
     tag: str | None = None,
     user_id: int | None = None,
 ) -> None:
-    """Suggest the earlier player to the login holding `tag`, or to `user_id`.
+    """Suggest the earlier player to the login `user_id` names, else to the
+    login holding `tag`.
     A suggestion is written once, open or closed, so a re-import brings back
     none the login answered."""
     same = select(LinkPrompt).where(
@@ -68,6 +70,27 @@ def suggest(
             )
         )
         session.flush()
+
+
+def suggest_namesake(session: OrmSession, person: User, tag: str) -> None:
+    """Suggest a walk-in player to the one login that carries the tag's name,
+    as its own name or as the name of a tag it holds. No login, or two or
+    more, gets nothing."""
+    name = fold(tag.split("#")[0])
+    holders = select(col(UserBattleTag.user_id)).where(
+        FOLDED_TAG.startswith(name + "#", autoescape=True)
+    )
+    rows = session.execute(
+        select(col(User.id), col(User.discordId)).where(
+            or_(
+                func.lower(func.trim(col(User.name))) == name,
+                col(User.id).in_(holders),
+            )
+        )
+    ).all()
+    members = [user_id for user_id, discord_id in rows if has_login(discord_id)]
+    if len(members) == 1:
+        suggest(session, person, "name", tag=tag, user_id=members[0])
 
 
 def suggested_people(

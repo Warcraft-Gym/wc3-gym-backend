@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-14
+
+* **Update**: a walk-in signup that makes a new player asks the one login that carries the tag's name "Is this you?": a `name` suggestion with the walk-in's tag and `user_id` set to that login. [link_prompt](data/tables/link_prompt.md).
+
 ## 2026-12-13
 
 * **Add**: `DELETE /events/{event_id}/signups/me` lets a player take back their own GNL signup while the season has not started and no team holds them; a started season or a drafted player answers 409. [user_season_signup](data/tables/user_season_signup.md), [GNL season](concepts/gnl-season.md).
