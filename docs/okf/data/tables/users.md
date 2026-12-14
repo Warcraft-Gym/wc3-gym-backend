@@ -4,7 +4,7 @@ title: users
 description: One person, made by the first way in that meets them and found by any battle tag they hold or by Discord id, with the profile fields the forms write and three sync stamps.
 resource: ../../../../app/models/user.py
 tags: [auth, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-13T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-14T05:01:41Z }
 verified: { by: process:test_okf, at: 2026-09-24T10:21:07Z }
 sources:
   - id: model
@@ -57,7 +57,7 @@ A row is made by the first way in that meets the player, and each way in looks f
 | Way in | Looks for a row by | Makes a row with |
 |---|---|---|
 | The member signup, `POST /signup` | `discordId`, then the linked tag, without case, on a row with no login, then `discordTag`, without case | a Battle.net link token: the tag without its number as `name`, the form's fields, the session's Discord id and tag, and the linked tag verified, with source `link` |
-| An `anyone` entrant, the Twitch chat signup, an admin who types a battle tag | any tag, without case | the tag, its name part as `name`, blank Discord fields, and a tag row with source `signup` |
+| An `anyone` entrant, the Twitch chat signup, an admin who types a battle tag | any tag, without case | the tag, its name part as `name`, blank Discord fields, and a tag row with source `signup`; a `name` suggestion goes to the one login that carries the tag's name, see [link_prompt](link_prompt.md) |
 | The workbook import | any tag, without case; a blank or stand-in tag by `name`, without case, among the people with no tag row | the workbook row's fields, and a tag row with source `sheet` for a real tag |
 | The fantasy import | `discordTag`, without case | a captain on no roster |
 | An admin, `POST /users` | none | the body's fields, and a tag row with source `admin` |
