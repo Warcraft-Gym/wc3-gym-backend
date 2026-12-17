@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-17
+
+* **Add**: `/announcematch weeknum team1name team2name` posts a week's GNL match in the channel with the text the earlier bot used, its rules and schedule links on the GNL website; an admin or a captain of the current season runs it, and a second run edits the post (`discord_post` kind `announcematch`). [Discord integration](concepts/discord-integration.md).
+
 ## 2026-12-14
 
 * **Update**: a repeat `POST /signup` while the season is `open` with `signups_open` on updates the race of the member's signup row and keeps its `played_as`. An admin's `POST /events/{event_id}/signups` never changes the race of a player already signed up. [GNL season](concepts/gnl-season.md) states it.

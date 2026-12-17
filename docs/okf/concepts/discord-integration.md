@@ -4,7 +4,7 @@ title: Discord integration
 description: Slash commands arrive through a separate adapter and are checked and answered here, cards are posted and edited under a rate limit, cups announce themselves to the members who opt in, and season roles are mirrored to the guild on a button press.
 resource: ../../../app/services/interactions.py
 tags: [discord]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-27T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-17T12:00:00Z }
 sources:
   - id: interactions
     resource: ../../../app/services/interactions.py
@@ -37,13 +37,14 @@ The adapter holds no bot token and knows no command. The command list lives here
 | `/leaderboard` | achievement, ladder or fantasy points this season |
 | `/stats` | one player's GNL season from the stored ladder and their series |
 | `/announce` | the match card of one series, posted in the channel |
+| `/announcematch` | a week's GNL match, named by the week and both teams' names, posted in the channel: both teams' roles and every series' players tagged, the host marked, the round's starting map, and links to the rules and the week on the GNL website; an admin or a captain of the current season runs it, and running it again edits the post |
 | `/availability` | a card for one round with one button per answer |
 | `/schedule` | set the time of the caller's series |
 | `/report-result` | report a result with a replay per game as optional attachments, through the same write the dashboard uses; the reply names the games saved without one |
 | `/veto` | point the two players at the veto board and say where it stands |
 | `/postlinks` | the site's links as buttons, posted by an admin |
 
-Six commands have a module under `app/services/commands/`; `/upcoming`, `/leaderboard` and `/schedule` are functions in `app/services/interactions.py`. A module imports `base.py`, never `interactions.py`, which imports the modules.
+Seven commands have a module under `app/services/commands/`; `/upcoming`, `/leaderboard` and `/schedule` are functions in `app/services/interactions.py`. A module imports `base.py`, never `interactions.py`, which imports the modules.
 
 # Cards and posts
 

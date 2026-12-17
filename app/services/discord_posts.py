@@ -1,5 +1,6 @@
 """The bot's posts the app keeps true, one discord_post row each."""
 
+import os
 from datetime import datetime, timedelta
 from time import sleep
 from typing import Any, NamedTuple
@@ -19,7 +20,7 @@ from app.models.settings import Settings
 from app.models.types import utcnow
 from app.models.user import User
 from app.services import discord, event_cards, series_cards
-from app.services.commands import announce, veto
+from app.services.commands import announce, announce_match, veto
 from app.services.events import EventService
 from app.services.series import SeriesService
 
@@ -86,6 +87,19 @@ def wait_for_channel(channel_id: str) -> None:
     wait = (last + EDIT_INTERVAL - utcnow()).total_seconds() if last else 0
     if wait > 0:
         sleep(wait)
+
+
+def posts_of(subject_id: int, kinds: tuple[str, ...]) -> list[DiscordPost]:
+    """The posts of these kinds about one subject, oldest first."""
+    return _posts(subject_id, kinds)
+
+
+def link(post: DiscordPost) -> str:
+    """The post's address in Discord."""
+    guild_id = os.getenv("DISCORD_GUILD_ID", "")
+    return (
+        f"https://discord.com/channels/{guild_id}/{post.channel_id}/{post.message_id}"
+    )
 
 
 def _posts(series_id: int, kinds: tuple[str, ...]) -> list[DiscordPost]:
@@ -170,6 +184,8 @@ def _card(post: DiscordPost) -> dict[str, Any]:
     """The card the post shows, built now so it carries every change so far."""
     if post.kind == EVENT:
         return event_cards.event_card(EventService().get(post.subject_id))
+    if post.kind == announce_match.NAME:
+        return announce_match.card(post.subject_id)
     return CARDS[post.kind](SeriesService().get(post.subject_id))
 
 

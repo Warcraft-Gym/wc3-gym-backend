@@ -32,6 +32,7 @@ from app.services import (
 )
 from app.services.commands import (
     announce,
+    announce_match,
     availability,
     postlinks,
     score,
@@ -123,6 +124,7 @@ COMMANDS: list[dict[str, Any]] = [
     postlinks.COMMAND,
     veto.COMMAND,
     announce.COMMAND,
+    announce_match.COMMAND,
     w3c.STATS,
     availability.COMMAND,
 ]
@@ -326,6 +328,7 @@ HANDLERS = {
     "postlinks": postlinks.run,
     "veto": veto.run,
     "announce": announce.run,
+    announce_match.NAME: announce_match.run,
     "stats": w3c.stats,
     "availability": availability.run,
 }
@@ -385,6 +388,11 @@ def handle(payload: dict[str, Any], services: Services) -> dict[str, Any]:
         discord_posts.remember(
             name, int(options_of(payload)["series"]), channel_id, message_id
         )
+    elif message_id and name == announce_match.NAME:
+        # The match's post, so running the command again edits it
+        match_id = announce_match.subject(payload)
+        if match_id is not None:
+            discord_posts.remember(name, match_id, channel_id, message_id)
     return {"ok": True}
 
 
