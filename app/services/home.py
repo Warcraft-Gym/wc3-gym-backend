@@ -1,6 +1,6 @@
-"""The home hub reads: the next booked series, the casted series and the newest
-played series of the whole site, across every event kind, and the full list of
-booked series.
+"""The home hub reads: the next booked and the claimed series of the whole
+site, across every event kind, the cast and the newest played series of the
+GNL, and the full list of booked series.
 
 Four short lists answer the hub in one request, the two played ones in a single
 read. Each read costs one statement plus the loads of a reduced series; the
@@ -24,6 +24,7 @@ from sqlmodel import col
 from app.core.db import Session
 from app.core.exceptions import NotFoundError
 from app.models.base import ident
+from app.models.enums import EventKind
 from app.models.event_stage import EventStage
 from app.models.home import HomeSeries, HomeSeriesRow, UpcomingSeriesRow
 from app.models.league import League
@@ -89,9 +90,10 @@ def _played() -> ColumnElement[bool]:
     )
 
 
-def _published(ids: bool = False) -> Select[Any]:
-    """Every series of a published event, with the event parts of its label;
-    with `ids`, the series id alone, as a subquery that stands alone.
+def _published(ids: bool = False, kind: EventKind | None = None) -> Select[Any]:
+    """Every series of a published event, of `kind` when given, with the event
+    parts of its label; with `ids`, the series id alone, as a subquery that
+    stands alone.
 
     A fixture names its event; a series the stage engine generated names it
     through the round it plays in. The event joins under an alias and the round
@@ -122,11 +124,14 @@ def _published(ids: bool = False) -> Select[Any]:
         .outerjoin(Match, col(Match.id) == col(Series.match_id))
         .join(event, col(event.id) == func.coalesce(col(Match.season_id), round_event))
     )
+    shown = [col(event.published).is_(True)]
+    if kind is not None:
+        shown.append(col(event.kind) == kind)
     if ids:
-        return stmt.where(col(event.published).is_(True)).correlate(None)
+        return stmt.where(*shown).correlate(None)
     return (
         stmt.outerjoin(League, col(League.id) == col(event.league_id))
-        .where(col(event.published).is_(True))
+        .where(*shown)
         .options(*Series._list_eager_options())
     )
 
@@ -206,10 +211,11 @@ def _named(
 
 
 def _newest_played() -> Select[Any]:
-    """The ids of the played series of published events that carry a time,
-    newest first."""
+    """The ids of the played series of published GNL events that carry a
+    time, newest first. Both played lists draw from it, so their caps count
+    GNL series."""
     return (
-        _published(ids=True)
+        _published(ids=True, kind=EventKind.gnl)
         .where(col(Series.date_time).is_not(None), _played())
         .order_by(col(Series.date_time).desc(), col(Series.id).desc())
     )
@@ -254,10 +260,11 @@ def _played_statements() -> tuple[Select[Any], Select[Any]]:
 
 
 def series() -> HomeSeries:
-    """The four lists the hub draws: what is booked next, what is claimed, what
-    was cast and has a VOD, and what was played last. A row of the two played
-    lists carries the most games its series can hold and whether it has a
-    stored replay, never how many: that would tell the score."""
+    """The four lists the hub draws: what is booked next and what is claimed,
+    of every published event, and what was cast and has a VOD and what was
+    played last, of GNL events only. A row of the two played lists carries the
+    most games its series can hold and whether it has a stored replay, never
+    how many: that would tell the score."""
     now = utcnow()
     both, stored = _played_statements()
     with Session() as session:

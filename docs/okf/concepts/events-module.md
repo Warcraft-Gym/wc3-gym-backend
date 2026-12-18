@@ -99,7 +99,9 @@ side. It needs no token. It holds four lists, `next` (the five soonest booked
 series), `casts_upcoming` (three of those a caster has claimed),
 `casts_recent` (the four newest played series whose cast carries a VOD, pasted
 or the stream link that is its own VOD) and `recent` (the five newest played
-series that carry a time). The two played lists come from one statement. A
+series that carry a time). The two played lists come from one statement and hold
+Gym Newbie League series only, because the home page draws them under a GNL
+heading; the two booked lists cross every kind. A
 booked series is one with no result whose start is no more than two hours past,
 so a series that is being played right now still has a card and leads the list. A
 draft pairing and an event that is not published never appear. Each row carries
