@@ -494,11 +494,12 @@ def test_recent_holds_at_most_five(client: Client, hub: dict[str, Any]) -> None:
     assert [row["id"] for row in read(client)["recent"]] == made[:5]
 
 
-def test_a_played_row_counts_its_stored_replays(
+def test_a_played_row_tells_whether_it_has_replays(
     client: Client, hub: dict[str, Any]
 ) -> None:
-    """Both played lists count the replays of a row; a row with none and a
-    booked row carry no count."""
+    """Both played lists mark a row with a stored replay, never with how many:
+    two files of a best of three would tell a sweep. A row with none and a
+    booked row carry no mark."""
     with Session() as session:
         session.add(
             SeriesCast(
@@ -526,12 +527,52 @@ def test_a_played_row_counts_its_stored_replays(
     newest, oldest = body["recent"]
     assert (newest["id"], oldest["id"]) == (bare_id, hub["series_played_id"])
     assert "replays" not in newest
-    assert oldest["replays"] == 2
+    assert oldest["replays"] is True
     assert oldest["cast"] == {"name": "P1", "url": VOD}
     (cast,) = body["casts_recent"]
-    assert (cast["id"], cast["replays"]) == (hub["series_played_id"], 2)
+    assert (cast["id"], cast["replays"]) == (hub["series_played_id"], True)
     assert body["next"][0]["id"] == hub["series_open_id"]
     assert all("replays" not in row for row in body["next"])
+
+
+def test_a_played_row_names_the_most_games_its_format_allows(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The rule of the replay slots: a best of three holds three games, a best
+    of five five, and a series with no fixture the best-of-three default. A
+    booked row names none."""
+    from app.services import replays
+
+    _, second, _, fourth = hub["player_ids"]
+    with Session() as session:
+        cup = event_with_series(
+            session,
+            name="Autumn Final",
+            short_name="AF",
+            kind=EventKind.cup,
+            stage_name=None,
+            round_name=None,
+            players=(second, fourth),
+            when=hub["now"] - timedelta(days=1),
+        )
+        cup.player1_score, cup.player2_score = 2, 0
+        session.commit()
+        cup_id = ident(cup)
+
+    body = read(client)
+    rows = {row["id"]: row["games"] for row in body["recent"]}
+    assert rows == {cup_id: 3, hub["series_played_id"]: 3}
+    assert rows == {key: replays.max_games(key) for key in rows}
+    assert all("games" not in row for row in body["next"])
+
+    with Session() as session:
+        season = session.get(Season, hub["season_id"])
+        assert season is not None
+        season.map_rules = "veto,veto,veto,veto,veto"
+        session.commit()
+    rows = {row["id"]: row["games"] for row in read(client)["recent"]}
+    assert rows == {cup_id: 3, hub["series_played_id"]: 5}
+    assert rows == {key: replays.max_games(key) for key in rows}
 
 
 def test_a_channel_cast_with_no_vod_rides_in_recent_with_no_cast(
@@ -715,7 +756,7 @@ def test_the_worst_case_answer_stays_under_the_egress_ceiling(
     cup row holds, each with an icon URL of the length the blob store writes.
     Fourteen fixtures fill the four lists with seventeen rows. The five newest
     played ones hold no VOD, so the recent list shares no row with the cast
-    one, every played row counts three replays, and no two fixtures share a
+    one, every played row has stored replays, and no two fixtures share a
     team.
     """
     now = utcnow()

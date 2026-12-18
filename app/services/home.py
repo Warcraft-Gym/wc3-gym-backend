@@ -4,8 +4,8 @@ booked series.
 
 Four short lists answer the hub in one request, the two played ones in a single
 read. Each read costs one statement plus the loads of a reduced series; the
-round and the stage of every row come in one more, the stored replays of the
-played rows in one more, and one pass names the race of both sides and rates
+round and the stage of every row come in one more, which played rows hold a
+stored replay in one more, and one pass names the race of both sides and rates
 it. None of them grows with the number of rows. The upcoming list is the first
 of those lists without its cap, at the same cost as one list. The series one
 member cast answer in the same rows, at the cost of one list and one count.
@@ -35,7 +35,7 @@ from app.models.series_cast import SeriesCast
 from app.models.series_replay import DBSeriesReplay
 from app.models.types import utcnow
 from app.models.user import User
-from app.services import derived
+from app.services import derived, replays
 
 # How long each list is; the hub draws no more than this
 NEXT = 5
@@ -217,8 +217,8 @@ def _newest_played() -> Select[Any]:
 
 @cache
 def _played_statements() -> tuple[Select[Any], Select[Any]]:
-    """Both played lists in one read, and the count of stored replays of each
-    series in `series_ids` that holds one.
+    """Both played lists in one read, and the series of `series_ids` that hold
+    a stored replay.
 
     The read answers the `RECENT` newest played series and the `CASTS_RECENT`
     newest of them a cast holds a VOD of, newest first, each row flagged
@@ -245,20 +245,21 @@ def _played_statements() -> tuple[Select[Any], Select[Any]]:
         .order_by(col(Series.date_time).desc(), col(Series.id).desc())
     )
     series_id = col(DBSeriesReplay.series_id)
-    replays = (
-        select(series_id, func.count())
+    stored = (
+        select(series_id)
         .where(series_id.in_(bindparam("series_ids", expanding=True)))
-        .group_by(series_id)
+        .distinct()
     )
-    return both, replays
+    return both, stored
 
 
 def series() -> HomeSeries:
     """The four lists the hub draws: what is booked next, what is claimed, what
     was cast and has a VOD, and what was played last. A row of the two played
-    lists carries the count of its stored replays."""
+    lists carries the most games its series can hold and whether it has a
+    stored replay, never how many: that would tell the score."""
     now = utcnow()
-    both, replays = _played_statements()
+    both, stored = _played_statements()
     with Session() as session:
         booked = _booked(now)
         lists = [
@@ -275,11 +276,13 @@ def series() -> HomeSeries:
         ]
         _, made = _named(session, lists)
         rows = [[made[ident(row.series)] for row in found] for found in lists]
-        ids = list({row.id for found in rows[2:] for row in found})
-        if ids:
-            # No played series sits in a booked list, so only played rows count
-            for key, count in session.execute(replays, {"series_ids": ids}).all():
-                made[key].replays = count
+        # No played series sits in a booked list, so only played rows carry these
+        held = {ident(row.series): row.series for found in lists[2:] for row in found}
+        if held:
+            for key, found in held.items():
+                made[key].games = replays.games_of(found)
+            for key in session.scalars(stored, {"series_ids": list(held)}):
+                made[key].replays = True
         return HomeSeries(
             next=rows[0], casts_upcoming=rows[1], casts_recent=rows[2], recent=rows[3]
         )

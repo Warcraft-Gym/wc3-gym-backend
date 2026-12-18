@@ -71,8 +71,10 @@ class HomeSeriesRow(PublicModel):
     player1_score: int | None = None
     player2_score: int | None = None
     cast: HomeCast | None = None
-    # The count of stored replays of a played series; null on a booked row and at zero
-    replays: int | None = None
+    # True when a played series has a stored replay; the count would tell the score
+    replays: bool | None = None
+    # The most games a played series can hold, one slot each; null on a booked row
+    games: int | None = None
 
     @classmethod
     def from_series(

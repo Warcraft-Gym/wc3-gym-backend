@@ -28,17 +28,24 @@ REPLAY_MAGIC = b"Warcraft III recorded game\x1a\x00"
 MAX_BYTES = 10 * 1024 * 1024
 
 
+def games_of(series: Series | None) -> int:
+    """The most games a series can hold: one short of twice the map wins its
+    fixture's season needs, so a Bo3 tops out at 3. A series with no fixture
+    takes the Bo3 default. The caller loads the match and its season."""
+    season = series.match.season if series and series.match else None
+    return 2 * wins_needed(season.map_rules if season else None) - 1
+
+
 def max_games(series_id: int) -> int:
-    """The most games this series can hold: one short of twice the map wins its
-    season needs, so a Bo3 tops out at 3."""
+    """The most games the series of this id can hold, by `games_of`."""
     with Session() as session:
-        row = session.get(
-            Series,
-            series_id,
-            options=[joinedload(rel(Series.match)).joinedload(rel(Match.season))],
+        return games_of(
+            session.get(
+                Series,
+                series_id,
+                options=[joinedload(rel(Series.match)).joinedload(rel(Match.season))],
+            )
         )
-        season = row.match.season if row and row.match else None
-        return 2 * wins_needed(season.map_rules if season else None) - 1
 
 
 def upload_url(series_id: int, game_no: int) -> str:
