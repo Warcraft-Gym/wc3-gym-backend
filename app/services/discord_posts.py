@@ -105,7 +105,10 @@ def _posts(series_id: int, kinds: tuple[str, ...]) -> list[DiscordPost]:
 def refresh_series(series_id: int, kinds: tuple[str, ...] = SERIES_KINDS) -> None:
     """Rebuild every post of these kinds about the series, so each card says
     where the series stands now. A burst of writes edits each card once a
-    second, and the last edit carries the latest state."""
+    second, and the last edit carries the latest state. A series with no
+    such post is only read, so the call writes nothing."""
+    if not _posts(series_id, kinds):
+        return
     mark_series(series_id, kinds)
     flush_series(series_id, kinds)
 

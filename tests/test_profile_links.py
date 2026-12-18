@@ -144,15 +144,33 @@ def test_the_profile_channel_pre_fills_the_next_claim(
     )
     assert casts.last_channel(user_id) == "https://twitch.tv/fromtheclaim"
 
+    # A YouTube channel never pre-fills: a YouTube cast links the stream itself
     resp = client.put(
         "/user-info", json={"youtube_url": "@gnlcaster"}, headers=player_one
     )
     assert resp.status_code == 200, resp.text
-    assert casts.last_channel(user_id) == "https://youtube.com/@gnlcaster"
+    assert casts.last_channel(user_id) == "https://twitch.tv/fromtheclaim"
 
-    # twitch comes first when the profile carries both
+    # The profile's Twitch channel comes before the claims
     client.put("/user-info", json={"twitch_url": "gnlcaster"}, headers=player_one)
     assert casts.last_channel(user_id) == "https://twitch.tv/gnlcaster"
+
+
+def test_a_youtube_channel_pre_fills_nothing(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str]
+) -> None:
+    user_id = seeded["player_ids"][0]
+    resp = client.put(
+        "/user-info", json={"youtube_url": "@gnlcaster"}, headers=player_one
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.post(
+        f"/series/{seeded['series_open_id']}/casts",
+        json={"channel_url": "youtube.com/@gnlcaster"},
+        headers=player_one,
+    )
+    assert resp.status_code == 201, resp.text
+    assert casts.last_channel(user_id) is None
 
 
 BAD_STORED = {
