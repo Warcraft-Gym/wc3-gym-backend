@@ -1,14 +1,15 @@
-"""The home hub reads: the next booked and the claimed series of the whole
-site, across every event kind, the cast and the newest played series of the
-GNL, and the full list of booked series.
+"""The home hub reads: the next booked, the claimed, the cast and the newest
+played series of the GNL, and the full list of booked series of the whole site,
+across every event kind.
 
 Four short lists answer the hub in one request, the two played ones in a single
 read. Each read costs one statement plus the loads of a reduced series; the
 round and the stage of every row come in one more, which played rows hold a
 stored replay in one more, and one pass names the race of both sides and rates
 it. None of them grows with the number of rows. The upcoming list is the first
-of those lists without its cap, at the same cost as one list. The series one
-member cast answer in the same rows, at the cost of one list and one count.
+of those lists across every event kind and without its cap, at the same cost as
+one list. The series one member cast answer in the same rows, at the cost of
+one list and one count.
 """
 
 from datetime import datetime, timedelta
@@ -174,11 +175,11 @@ def _round_label(row: _Labelled, found: _Round | None) -> str | None:
     return f"Round {number}" if number is not None else None
 
 
-def _booked(now: datetime) -> Select[Any]:
-    """The booked series still to play, in time order. A series that has started
-    but carries no result is still what is on now."""
+def _booked(now: datetime, kind: EventKind | None = None) -> Select[Any]:
+    """The booked series still to play, of `kind` when given, in time order. A
+    series that has started but carries no result is still what is on now."""
     return (
-        _published()
+        _published(kind=kind)
         .where(col(Series.date_time) >= now - GRACE, _unplayed())
         .order_by(col(Series.date_time), col(Series.id))
     )
@@ -260,15 +261,15 @@ def _played_statements() -> tuple[Select[Any], Select[Any]]:
 
 
 def series() -> HomeSeries:
-    """The four lists the hub draws: what is booked next and what is claimed,
-    of every published event, and what was cast and has a VOD and what was
-    played last, of GNL events only. A row of the two played lists carries the
-    most games its series can hold and whether it has a stored replay, never
-    how many: that would tell the score."""
+    """The four lists the hub draws, of published GNL events only: what is
+    booked next, what is claimed, what was cast and has a VOD, and what was
+    played last. A row of the two played lists carries the most games its
+    series can hold and whether it has a stored replay, never how many: that
+    would tell the score."""
     now = utcnow()
     both, stored = _played_statements()
     with Session() as session:
-        booked = _booked(now)
+        booked = _booked(now, EventKind.gnl)
         lists = [
             _rows(session, booked.limit(NEXT)),
             _rows(

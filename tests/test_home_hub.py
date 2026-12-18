@@ -1,9 +1,11 @@
-"""The home hub read: four short series lists of every event kind in one answer.
+"""The home hub read: four short series lists of the GNL in one answer.
 
 `GET /home/series` needs no token. It answers what is booked next, what a
-caster claimed, what was cast and has a VOD, and what was played last. A draft
-pairing and an unpublished event never ride in it, and the answer stays small
-enough to travel on every visit to the home page.
+caster claimed, what was cast and has a VOD, and what was played last, of GNL
+events only. A draft pairing and an unpublished event never ride in it, and the
+answer stays small enough to travel on every visit to the home page. The
+upcoming list, `GET /home/series/upcoming`, holds every booked series of every
+event kind.
 """
 
 import gzip
@@ -162,7 +164,8 @@ def stored(session: OrmSession, series_id: int, *games: int) -> None:
 
 @pytest.fixture
 def hub(seeded: dict[str, Any]) -> dict[str, Any]:
-    """A GNL series, a cup series and a KOTH series booked in that order.
+    """A GNL series, a cup series and a KOTH series booked in that order. The
+    hub lists hold the GNL one alone; the upcoming list holds all three.
 
     The GNL players hold a season signup and a W3C rating, so their row names
     a race and a rating.
@@ -220,11 +223,12 @@ def read(client: Client) -> dict[str, Any]:
     return resp.json()
 
 
-def test_the_hub_answers_every_event_kind_in_time_order(
+def test_the_upcoming_list_answers_every_event_kind_in_time_order(
     client: Client, hub: dict[str, Any]
 ) -> None:
-    body = read(client)
-    rows = body["next"]
+    """The upcoming list labels each event kind; the hub answers the GNL row
+    alone, in the same shape."""
+    rows = read_upcoming(client)
     assert [row["id"] for row in rows] == [
         hub["series_open_id"],
         hub["cup_series_id"],
@@ -260,7 +264,10 @@ def test_the_hub_answers_every_event_kind_in_time_order(
     }
     assert gnl["player2"]["mmr"] == 1300
     assert "player1_score" not in gnl
-    assert "cast" not in gnl
+
+    (hub_row,) = read(client)["next"]
+    assert "cast" not in hub_row
+    assert hub_row == {key: value for key, value in gnl.items() if key != "casts"}
 
 
 def test_a_draft_pairing_and_an_unpublished_event_never_show(
@@ -280,9 +287,9 @@ def test_a_draft_pairing_and_an_unpublished_event_never_show(
         )
         event_with_series(
             session,
-            name="Hidden Cup",
-            short_name="HC",
-            kind=EventKind.cup,
+            name="Hidden Season",
+            short_name="HS",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(first, second),
@@ -291,12 +298,8 @@ def test_a_draft_pairing_and_an_unpublished_event_never_show(
         )
         session.commit()
 
-    # Both would sort ahead of every booked series, and neither is in the answer
-    assert [row["id"] for row in read(client)["next"]] == [
-        hub["series_open_id"],
-        hub["cup_series_id"],
-        hub["koth_series_id"],
-    ]
+    # Both would sort ahead of the booked GNL series, and neither is in the answer
+    assert [row["id"] for row in read(client)["next"]] == [hub["series_open_id"]]
 
 
 def test_a_claimed_series_rides_in_casts_upcoming(
@@ -305,7 +308,7 @@ def test_a_claimed_series_rides_in_casts_upcoming(
     with Session() as session:
         session.add(
             SeriesCast(
-                series_id=hub["cup_series_id"],
+                series_id=hub["series_open_id"],
                 user_id=hub["player_ids"][0],
                 channel_url=CHANNEL,
             )
@@ -314,10 +317,10 @@ def test_a_claimed_series_rides_in_casts_upcoming(
 
     body = read(client)
     (row,) = body["casts_upcoming"]
-    assert row["id"] == hub["cup_series_id"]
+    assert row["id"] == hub["series_open_id"]
     assert row["cast"] == {"name": "P1", "url": CHANNEL}
     # The same series still sits in the next list, with the same cast
-    assert body["next"][1]["cast"]["url"] == CHANNEL
+    assert body["next"][0]["cast"]["url"] == CHANNEL
     assert body["casts_recent"] == []
 
 
@@ -644,7 +647,7 @@ def test_the_played_lists_hold_gnl_series_only(
 ) -> None:
     """A cup and a KOTH night played yesterday, each cast with a VOD, stay out
     of both played lists, while the GNL series played earlier rides in both.
-    The booked lists keep every event kind."""
+    The booked cup and KOTH series stay out of the booked list."""
     first, second, third, fourth = hub["player_ids"]
     with Session() as session:
         session.add(
@@ -683,8 +686,7 @@ def test_the_played_lists_hold_gnl_series_only(
     body = read(client)
     assert [row["id"] for row in body["recent"]] == [hub["series_played_id"]]
     assert [row["id"] for row in body["casts_recent"]] == [hub["series_played_id"]]
-    booked = [row["id"] for row in body["next"]]
-    assert hub["cup_series_id"] in booked and hub["koth_series_id"] in booked
+    assert [row["id"] for row in body["next"]] == [hub["series_open_id"]]
 
 
 def test_newer_cup_series_do_not_push_a_gnl_series_out_of_recent(
@@ -710,6 +712,52 @@ def test_newer_cup_series_do_not_push_a_gnl_series_out_of_recent(
     assert [row["id"] for row in read(client)["recent"]] == [hub["series_played_id"]]
 
 
+def test_the_booked_lists_hold_gnl_series_only(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The booked cup and KOTH series, each claimed, stay out of both booked
+    lists while the claimed GNL series rides in both; the upcoming list holds
+    all three."""
+    first = hub["player_ids"][0]
+    with Session() as session:
+        session.add_all(
+            SeriesCast(series_id=hub[key], user_id=first, channel_url=CHANNEL)
+            for key in ("series_open_id", "cup_series_id", "koth_series_id")
+        )
+        session.commit()
+
+    body = read(client)
+    assert [row["id"] for row in body["next"]] == [hub["series_open_id"]]
+    assert [row["id"] for row in body["casts_upcoming"]] == [hub["series_open_id"]]
+    assert [row["id"] for row in read_upcoming(client)] == [
+        hub["series_open_id"],
+        hub["cup_series_id"],
+        hub["koth_series_id"],
+    ]
+
+
+def test_sooner_cup_series_do_not_push_a_gnl_series_out_of_next(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The cap of five counts GNL series alone."""
+    first, second, _, _ = hub["player_ids"]
+    with Session() as session:
+        for index in range(5):
+            event_with_series(
+                session,
+                name=f"Weekly Cup {index}",
+                short_name=f"WC{index}",
+                kind=EventKind.cup,
+                stage_name=None,
+                round_name=None,
+                players=(first, second),
+                when=hub["now"] + timedelta(minutes=10 * (index + 1)),
+            )
+        session.commit()
+
+    assert [row["id"] for row in read(client)["next"]] == [hub["series_open_id"]]
+
+
 def test_a_started_series_holds_its_place_for_two_hours(
     client: Client, hub: dict[str, Any]
 ) -> None:
@@ -720,9 +768,9 @@ def test_a_started_series_holds_its_place_for_two_hours(
     with Session() as session:
         live = event_with_series(
             session,
-            name="Live Cup",
-            short_name="LC",
-            kind=EventKind.cup,
+            name="Live Playoffs",
+            short_name="LP",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(first, second),
@@ -730,9 +778,9 @@ def test_a_started_series_holds_its_place_for_two_hours(
         )
         stale = event_with_series(
             session,
-            name="Stale Cup",
-            short_name="SC",
-            kind=EventKind.cup,
+            name="Stale Playoffs",
+            short_name="TP",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(first, third),
@@ -740,9 +788,9 @@ def test_a_started_series_holds_its_place_for_two_hours(
         )
         scored = event_with_series(
             session,
-            name="Scored Cup",
-            short_name="CC",
-            kind=EventKind.cup,
+            name="Scored Playoffs",
+            short_name="CP",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(second, fourth),
@@ -789,17 +837,29 @@ def test_the_hub_costs_a_fixed_number_of_statements(
 ) -> None:
     """Thirty-one statements: three list statements with their to-one and
     collection loads each, one of them reading both played lists, one for the
-    rounds and stages, one grouped count of the stored replays of the played
-    rows, and one pass that names and rates every side. None of them grows
-    with the rows."""
+    rounds and stages, one that names the played rows with a stored replay,
+    and one pass that names and rates every side. None of them grows with the
+    rows. The booked list holds a fixture and a stage series of the GNL, and
+    the claimed list the stage series."""
     from app.services import home
 
+    first, _, third, _ = hub["player_ids"]
     with Session() as session:
+        playoff = event_with_series(
+            session,
+            name="Season 1 Playoffs",
+            short_name="SP",
+            kind=EventKind.gnl,
+            stage_name="Playoffs",
+            round_name=None,
+            players=(first, third),
+            when=hub["now"] + timedelta(hours=4),
+        )
         session.add_all(
             [
                 SeriesCast(
-                    series_id=hub["cup_series_id"],
-                    user_id=hub["player_ids"][0],
+                    series_id=ident(playoff),
+                    user_id=first,
                     channel_url=CHANNEL,
                 ),
                 SeriesCast(
@@ -814,7 +874,7 @@ def test_the_hub_costs_a_fixed_number_of_statements(
 
     with count_statements() as tally:
         answer = home.series()
-    assert len(answer.next) == 3
+    assert [len(answer.next), len(answer.casts_upcoming)] == [2, 1]
     # one of them tells the running events from the finished ones
     assert tally[0] == 31
 

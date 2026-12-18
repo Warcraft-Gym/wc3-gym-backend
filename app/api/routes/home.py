@@ -10,15 +10,15 @@ router = APIRouter(tags=["home"])
 # The answer rides on every visit to the home page, so an empty field is left out
 @router.get("/home/series", response_model_exclude_none=True)
 def get_home_series(response: Response) -> HomeSeries:
-    """The next booked and the claimed series of every event kind, and the
-    cast and the newest played series of the GNL.
+    """The next booked, the claimed, the cast and the newest played series of
+    the GNL.
 
-    Four lists in one answer: `next`, `casts_upcoming`, `casts_recent` and
-    `recent`; the last two hold GNL series only. A row of those two carries
-    `games`, the most games its series can hold, and `replays` when it has a
-    stored replay. They hold published events only and no draft pairing. A
-    field with no value is left out of the row, so a reader treats a missing
-    key as null.
+    Four lists in one answer, all of GNL series only: `next`, `casts_upcoming`,
+    `casts_recent` and `recent`. A row of the two played lists carries `games`,
+    the most games its series can hold, and `replays` when it has a stored
+    replay. They hold published events only and no draft pairing; the booked
+    series of every event kind are in GET /home/series/upcoming. A field with
+    no value is left out of the row, so a reader treats a missing key as null.
     """
     edge_cache(response, "running")  # series are booked and claimed through the day
     return home.series()

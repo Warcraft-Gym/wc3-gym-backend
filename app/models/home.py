@@ -117,9 +117,9 @@ class UpcomingSeriesRow(HomeSeriesRow):
 
 
 class HomeSeries(PublicModel):
-    """The four series lists the home hub draws, in one answer: the next booked
-    series and the claimed ones, of every event kind, and the cast ones with a
-    VOD and the newest played, of GNL events only."""
+    """The four series lists the home hub draws, in one answer, of GNL events
+    only: the next booked series, the claimed ones, the cast ones with a VOD,
+    and the newest played."""
 
     next: list[HomeSeriesRow] = []
     casts_upcoming: list[HomeSeriesRow] = []

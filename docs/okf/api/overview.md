@@ -37,7 +37,7 @@ sources:
 | `series.py` | `/series`, `/events/{event_id}/series`, `/casts` | series, event series searches, result kind, casts, the stored replays of one series |
 | `cup_series.py` | `/cup-series` | a cup's series: reads, a side's report, a runner's results, lobby places, seats, moves and maps, and the veto |
 | `draft_series.py` | `/draft-series`, `/matches/{match_id}/draft-board` | a captain's proposed series, the Ready, seen and MMR state of one fixture's draft, and every figure its draft board draws |
-| `home.py` | `/home/series`, `/home/series/upcoming` | the home page's cross-event series lists, booked and played, and every booked series with its casts |
+| `home.py` | `/home/series`, `/home/series/upcoming` | the home page's GNL series lists, booked and played, and every booked series of every event with its casts |
 | `public.py` | `/signup`, `/player-series`, `/player-availability`, `/player-blocks`, `/player-history`, `/user-info`, `/fantasy-team`, `/fantasy-bet`, `/events/{event_id}/rounds` | a member's own flows, and a captain's read of the hours a pair shares in a round |
 | `maps.py` | `/maps` | maps, the ladder import and the [map sources](../concepts/map-sources.md) |
 | `fantasy.py` | `/fantasy`, `/events/{event_id}/fantasy` | admin fantasy management and event-scoped reads, tiers and breakdowns |
