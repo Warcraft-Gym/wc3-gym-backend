@@ -4,7 +4,7 @@ title: series_cast
 description: One member's claim to cast one series, with the channel it streams on and the VOD pasted after; planned, live and VOD states derive at read time.
 resource: ../../../../app/models/series_cast.py
 tags: [events, data]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T13:00:00Z }
 verified: { by: process:test_okf, at: 2026-09-14T17:40:50Z }
 sources:
   - id: model
@@ -22,7 +22,7 @@ sources:
 | `id` | INTEGER | no | Primary key. |
 | `series_id` | INTEGER | no | The series claimed. |
 | `user_id` | INTEGER | yes | The member who claimed it. Null for a cast the importer or an admin entered, which only an admin edits. |
-| `channel_url` | VARCHAR | no | A Twitch or YouTube channel link. |
+| `channel_url` | VARCHAR | no | The cast link: a Twitch channel, a YouTube channel page, or one stream or video. |
 | `vod_url` | VARCHAR | yes | The recording, a Twitch video or a YouTube watch, live or short link. Null when none was pasted. |
 | `vod_added_at` | TIMESTAMP | yes | When the VOD was pasted. Kept because a Twitch VOD expires. |
 | `created_at` | TIMESTAMP | no | When the claim was made. Set by the app. |

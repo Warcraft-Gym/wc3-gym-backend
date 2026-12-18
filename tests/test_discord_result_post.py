@@ -219,3 +219,84 @@ def test_an_unclaim_after_the_result_drops_the_vod_from_the_card(
         ("PATCH", f"{RESULTS}/msg-1")
     ]
     assert "**VODs**" not in text(discord_calls[first])
+
+
+SITE = "https://gnl.test"
+TWITCH = "https://twitch.tv/gnlcaster"
+STREAM = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+def test_the_card_asks_the_caster_for_a_vod_until_it_is_pasted(
+    client: Client,
+    discord_calls: list,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    replay_uploaded: Callable[..., None],
+    results_channel: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FRONTEND_URL", f"{SITE}/")
+    series_id = seeded["series_open_id"]
+    caster = member("1")
+    resp = client.post(
+        f"/series/{series_id}/casts", json={"channel_url": TWITCH}, headers=caster
+    )
+    assert resp.status_code == 201, resp.text
+    (cast,) = resp.json()
+    replay_uploaded(series_id, 1, 2)
+    report(client, series_id, member("2"), 2, 0)
+    assert [call[:2] for call in discord_calls] == [("POST", RESULTS)]
+    assert text(discord_calls[0]).splitlines()[-3:] == [
+        f"Casters: add your VOD on the [series page](<{SITE}/series/{series_id}>).",
+        "",
+        f"[Match page](<{SITE}/match/{seeded['match_id']}>)",
+    ]
+
+    first = len(discord_calls)
+    resp = client.put(
+        f"/series/{series_id}/casts/{cast['id']}/vod",
+        json={"vod_url": VOD},
+        headers=caster,
+    )
+    assert resp.status_code == 200, resp.text
+    assert [call[:2] for call in discord_calls[first:]] == [
+        ("PATCH", f"{RESULTS}/msg-1")
+    ]
+    assert "Casters:" not in text(discord_calls[first])
+
+
+@pytest.mark.parametrize(
+    "casts",
+    [
+        pytest.param([], id="no cast"),
+        pytest.param([(False, TWITCH, None)], id="no account"),
+        pytest.param([(True, TWITCH, VOD), (False, TWITCH, VOD)], id="every VOD"),
+        pytest.param([(True, STREAM, None)], id="a stream is its own VOD"),
+    ],
+)
+def test_the_card_asks_nobody_for_a_vod(
+    client: Client,
+    discord_calls: list,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    replay_uploaded: Callable[..., None],
+    results_channel: None,
+    monkeypatch: pytest.MonkeyPatch,
+    casts: list[tuple[bool, str, str | None]],
+) -> None:
+    monkeypatch.setenv("FRONTEND_URL", SITE)
+    series_id = seeded["series_open_id"]
+    with Session.begin() as session:
+        for held, channel, vod in casts:
+            session.add(
+                SeriesCast(
+                    series_id=series_id,
+                    user_id=seeded["player_ids"][0] if held else None,
+                    channel_url=channel,
+                    vod_url=vod,
+                )
+            )
+    replay_uploaded(series_id, 1, 2)
+    report(client, series_id, member("2"), 2, 0)
+    assert [call[:2] for call in discord_calls] == [("POST", RESULTS)]
+    assert "Casters:" not in text(discord_calls[0])

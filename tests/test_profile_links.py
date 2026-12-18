@@ -173,6 +173,54 @@ def test_a_youtube_channel_pre_fills_nothing(
     assert casts.last_channel(user_id) is None
 
 
+def claim(
+    client: Client, seeded: dict[str, Any], session: dict[str, str], url: str
+) -> None:
+    resp = client.post(
+        f"/series/{seeded['series_open_id']}/casts",
+        json={"channel_url": url},
+        headers=session,
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def profile_twitch(client: Client, seeded: dict[str, Any]) -> str | None:
+    return client.get(f"/users/{seeded['player_ids'][0]}").json()["twitch_url"]
+
+
+def test_the_first_twitch_claim_fills_an_empty_profile_channel(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str]
+) -> None:
+    claim(client, seeded, player_one, "https://www.twitch.tv/GNLcaster/")
+    assert profile_twitch(client, seeded) == "https://www.twitch.tv/GNLcaster/"
+
+
+def test_a_claim_never_overwrites_the_profile_channel(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str]
+) -> None:
+    resp = client.put(
+        "/user-info", json={"twitch_url": "gnlcaster"}, headers=player_one
+    )
+    assert resp.status_code == 200, resp.text
+    claim(client, seeded, player_one, "twitch.tv/othercaster")
+    assert profile_twitch(client, seeded) == "https://twitch.tv/gnlcaster"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "youtube.com/@gnlcaster",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "twitch.tv/videos/2233445566",
+    ],
+)
+def test_a_youtube_or_twitch_video_claim_fills_no_profile_channel(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str], url: str
+) -> None:
+    claim(client, seeded, player_one, url)
+    assert profile_twitch(client, seeded) is None
+
+
 BAD_STORED = {
     "twitch_url": "https://www.twitch.tv/videos/123",
     "timezone": "Mars/Olympus",

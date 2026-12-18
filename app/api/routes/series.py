@@ -161,16 +161,19 @@ def get_series_summary_by_event(
     )
 
 
-def caster(claims: RequireMember, user_service: UserServiceDep) -> tuple[int, bool]:
-    """The users row behind a member's session, and whether it is an admin."""
+def caster(
+    claims: RequireMember, user_service: UserServiceDep
+) -> tuple[int | None, bool]:
+    """The users row behind a member's session, and whether it is an admin.
+    An admin may have no row; a member without one is answered 404."""
     user_id = user_service.id_by_discord_id(str(claims["sub"]))
-    if user_id is None:
-        raise NotFoundError("player_not_found")
     admin = is_admin(claims)
+    if user_id is None and not admin:
+        raise NotFoundError("player_not_found")
     return user_id, admin
 
 
-Caster = Annotated[tuple[int, bool], Depends(caster)]
+Caster = Annotated[tuple[int | None, bool], Depends(caster)]
 
 
 @router.get("/series/{series_id}/casts")
@@ -182,7 +185,10 @@ def get_casts(series_id: int) -> list[CastPublic]:
 @router.post("/series/{series_id}/casts", status_code=201)
 def claim_series(series_id: int, data: ClaimWrite, who: Caster) -> list[CastPublic]:
     """Claim the series to cast it. A series that is over is claimed with its VOD."""
-    return casts.claim(series_id, who[0], data.channel_url, data.vod_url)
+    user_id = who[0]
+    if user_id is None:
+        raise NotFoundError("player_not_found")
+    return casts.claim(series_id, user_id, data.channel_url, data.vod_url)
 
 
 @router.put("/series/{series_id}/casts/{cast_id}")
@@ -209,5 +215,7 @@ def unclaim_series(series_id: int, cast_id: int, who: Caster) -> None:
 
 @router.get("/casts/last")
 def last_cast_channel(who: Caster) -> dict[str, str | None]:
-    """The channel of your newest claim, to pre-fill the next one."""
-    return {"channel_url": casts.last_channel(who[0])}
+    """The channel of your newest claim, to pre-fill the next one.
+    An admin with no player row gets none."""
+    user_id = who[0]
+    return {"channel_url": None if user_id is None else casts.last_channel(user_id)}

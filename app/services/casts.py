@@ -5,6 +5,7 @@ its channel or removes it. A cast the importer wrote has no owner, so only
 an admin touches it. Each write redraws the Discord cards that list the casts.
 """
 
+from contextlib import suppress
 from datetime import datetime, timedelta
 
 from sqlalchemy import Subquery, exists, func
@@ -21,7 +22,7 @@ from app.models.series_cast import (
     channel_host,
     is_video_url,
 )
-from app.models.types import utcnow
+from app.models.types import _twitch_channel, utcnow
 from app.models.user import User
 from app.services import discord_posts
 
@@ -142,12 +143,12 @@ def _rows(session: OrmSession, series_id: int) -> list[CastPublic]:
 
 
 def _owned(
-    session: OrmSession, series_id: int, cast_id: int, user_id: int, admin: bool
+    session: OrmSession, series_id: int, cast_id: int, user_id: int | None, admin: bool
 ) -> SeriesCast:
     row = session.get(SeriesCast, cast_id)
     if not row or row.series_id != series_id:
         raise NotFoundError("Cast not found")
-    if not admin and row.user_id != user_id:
+    if not admin and (user_id is None or row.user_id != user_id):
         raise ApiError(403, {"error": "Only the caster or an admin edits a cast"})
     return row
 
@@ -165,6 +166,7 @@ def claim(
     """Add the account's claim; the account claims a series once.
 
     A series with a result has nothing left to stream, so it is claimed with a VOD.
+    A Twitch channel claimed fills the account's profile channel when that is empty.
     """
     with Session.begin() as session:
         series = session.get(Series, series_id)
@@ -180,6 +182,11 @@ def claim(
         )
         if taken:
             raise BadRequestError("You already cast this series")
+        profile = session.get(User, user_id)
+        # The profile's normaliser refuses a YouTube link and a Twitch video
+        if profile and not profile.twitch_url:
+            with suppress(ValueError):
+                profile.twitch_url = _twitch_channel(channel_url)
         session.add(
             SeriesCast(
                 series_id=series_id,
@@ -201,7 +208,7 @@ def claim(
 
 
 def update(
-    series_id: int, cast_id: int, user_id: int, admin: bool, channel_url: str
+    series_id: int, cast_id: int, user_id: int | None, admin: bool, channel_url: str
 ) -> list[CastPublic]:
     with Session.begin() as session:
         row = _owned(session, series_id, cast_id, user_id, admin)
@@ -214,7 +221,11 @@ def update(
 
 
 def set_vod(
-    series_id: int, cast_id: int, user_id: int, admin: bool, vod_url: str | None
+    series_id: int,
+    cast_id: int,
+    user_id: int | None,
+    admin: bool,
+    vod_url: str | None,
 ) -> list[CastPublic]:
     """Paste, replace or clear the VOD. When it was added is kept: a Twitch VOD expires."""
     with Session.begin() as session:
@@ -228,7 +239,7 @@ def set_vod(
     return rows
 
 
-def unclaim(series_id: int, cast_id: int, user_id: int, admin: bool) -> None:
+def unclaim(series_id: int, cast_id: int, user_id: int | None, admin: bool) -> None:
     with Session.begin() as session:
         session.delete(_owned(session, series_id, cast_id, user_id, admin))
     # the cards name the casters and their VODs, so they drop the one who left

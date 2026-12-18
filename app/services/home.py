@@ -34,6 +34,13 @@ from app.services import derived
 NEXT = 5
 CASTS_UPCOMING = 3
 CASTS_RECENT = 4
+# A cast link that is itself a video, as LIKE patterns over the lower-cased URL
+VIDEO_LINKS = (
+    "%youtube.com/watch%",
+    "%youtube.com/live/%",
+    "%youtu.be/%",
+    "%twitch.tv/videos/%",
+)
 
 # The upcoming list stops here; a season books far fewer series at once
 UPCOMING = 100
@@ -194,8 +201,17 @@ def series() -> HomeSeries:
                 .where(
                     col(Series.date_time).is_not(None),
                     _played(),
+                    # A played series has a VOD: a pasted one, or the video it was cast on
                     col(Series.id).in_(
-                        _claimed().where(col(SeriesCast.vod_url).is_not(None))
+                        _claimed().where(
+                            or_(
+                                col(SeriesCast.vod_url).is_not(None),
+                                *(
+                                    func.lower(col(SeriesCast.channel_url)).like(link)
+                                    for link in VIDEO_LINKS
+                                ),
+                            )
+                        )
                     ),
                 )
                 .order_by(col(Series.date_time).desc(), col(Series.id).desc())
