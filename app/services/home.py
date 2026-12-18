@@ -1,9 +1,11 @@
-"""The home hub reads: the next booked series and the casted series of the
-whole site, across every event kind, and the full list of booked series.
+"""The home hub reads: the next booked series, the casted series and the newest
+played series of the whole site, across every event kind, and the full list of
+booked series.
 
-Three short lists answer the hub in one request. Each list costs one statement
-plus the two collection loads of a reduced series; the round and the stage of
-every row come in one more, and one pass names the race of both sides and rates
+Four short lists answer the hub in one request, the two played ones in a single
+read. Each read costs one statement plus the loads of a reduced series; the
+round and the stage of every row come in one more, the stored replays of the
+played rows in one more, and one pass names the race of both sides and rates
 it. None of them grows with the number of rows. The upcoming list is the first
 of those lists without its cap, at the same cost as one list. The series one
 member cast answer in the same rows, at the cost of one list and one count.
@@ -30,6 +32,7 @@ from app.models.relationships import DBEventRound
 from app.models.season import Season
 from app.models.series import Series, SeriesPublic
 from app.models.series_cast import SeriesCast
+from app.models.series_replay import DBSeriesReplay
 from app.models.types import utcnow
 from app.models.user import User
 from app.services import derived
@@ -38,6 +41,7 @@ from app.services import derived
 NEXT = 5
 CASTS_UPCOMING = 3
 CASTS_RECENT = 4
+RECENT = 5
 # A cast link that is itself a video, as LIKE patterns over the lower-cased URL
 VIDEO_LINKS = (
     "%youtube.com/watch%",
@@ -85,8 +89,9 @@ def _played() -> ColumnElement[bool]:
     )
 
 
-def _published() -> Select[Any]:
-    """Every series of a published event, with the event parts of its label.
+def _published(ids: bool = False) -> Select[Any]:
+    """Every series of a published event, with the event parts of its label;
+    with `ids`, the series id alone, as a subquery that stands alone.
 
     A fixture names its event; a series the stage engine generated names it
     through the round it plays in. The event joins under an alias and the round
@@ -94,23 +99,33 @@ def _published() -> Select[Any]:
     join `event_round`: the round count of a season is itself a subquery over
     that table.
     """
-    event = aliased(Season, name="home_event")
+    # An id subquery takes an unnamed alias, so it never shadows the outer one
+    event = aliased(Season) if ids else aliased(Season, name="home_event")
     round_event = (
         select(col(DBEventRound.season_id))
         .where(col(DBEventRound.id) == col(Series.round_id))
         .scalar_subquery()
     )
-    return (
-        select(
+    columns = (
+        (col(Series.id),)
+        if ids
+        else (
             Series,
             col(League.short_name),
             col(event.name),
             col(Match.playday),
             col(event.id),
         )
+    )
+    stmt = (
+        select(*columns)
         .outerjoin(Match, col(Match.id) == col(Series.match_id))
         .join(event, col(event.id) == func.coalesce(col(Match.season_id), round_event))
-        .outerjoin(League, col(League.id) == col(event.league_id))
+    )
+    if ids:
+        return stmt.where(col(event.published).is_(True)).correlate(None)
+    return (
+        stmt.outerjoin(League, col(League.id) == col(event.league_id))
         .where(col(event.published).is_(True))
         .options(*Series._list_eager_options())
     )
@@ -190,9 +205,60 @@ def _named(
     return public, made
 
 
+def _newest_played() -> Select[Any]:
+    """The ids of the played series of published events that carry a time,
+    newest first."""
+    return (
+        _published(ids=True)
+        .where(col(Series.date_time).is_not(None), _played())
+        .order_by(col(Series.date_time).desc(), col(Series.id).desc())
+    )
+
+
+@cache
+def _played_statements() -> tuple[Select[Any], Select[Any]]:
+    """Both played lists in one read, and the count of stored replays of each
+    series in `series_ids` that holds one.
+
+    The read answers the `RECENT` newest played series and the `CASTS_RECENT`
+    newest of them a cast holds a VOD of, newest first, each row flagged
+    `recent` and `cast` by the list it rides in.
+    """
+    recent = col(Series.id).in_(_newest_played().limit(RECENT))
+    # A played series has a VOD: a pasted one, or the video it was cast on
+    with_vod = col(Series.id).in_(
+        _claimed().where(
+            or_(
+                col(SeriesCast.vod_url).is_not(None),
+                *(
+                    func.lower(col(SeriesCast.channel_url)).like(link)
+                    for link in VIDEO_LINKS
+                ),
+            )
+        )
+    )
+    cast = col(Series.id).in_(_newest_played().where(with_vod).limit(CASTS_RECENT))
+    both = (
+        _published()
+        .add_columns(recent.label("recent"), cast.label("cast"))
+        .where(or_(recent, cast))
+        .order_by(col(Series.date_time).desc(), col(Series.id).desc())
+    )
+    series_id = col(DBSeriesReplay.series_id)
+    replays = (
+        select(series_id, func.count())
+        .where(series_id.in_(bindparam("series_ids", expanding=True)))
+        .group_by(series_id)
+    )
+    return both, replays
+
+
 def series() -> HomeSeries:
-    """The three lists the hub draws: what is booked next, and what is cast."""
+    """The four lists the hub draws: what is booked next, what is claimed, what
+    was cast and has a VOD, and what was played last. A row of the two played
+    lists carries the count of its stored replays."""
     now = utcnow()
+    both, replays = _played_statements()
     with Session() as session:
         booked = _booked(now)
         lists = [
@@ -201,34 +267,21 @@ def series() -> HomeSeries:
                 session,
                 booked.where(col(Series.id).in_(_claimed())).limit(CASTS_UPCOMING),
             ),
-            _rows(
-                session,
-                _published()
-                .where(
-                    col(Series.date_time).is_not(None),
-                    _played(),
-                    # A played series has a VOD: a pasted one, or the video it was cast on
-                    col(Series.id).in_(
-                        _claimed().where(
-                            or_(
-                                col(SeriesCast.vod_url).is_not(None),
-                                *(
-                                    func.lower(col(SeriesCast.channel_url)).like(link)
-                                    for link in VIDEO_LINKS
-                                ),
-                            )
-                        )
-                    ),
-                )
-                .order_by(col(Series.date_time).desc(), col(Series.id).desc())
-                .limit(CASTS_RECENT),
-            ),
+        ]
+        played = session.execute(both).unique().all()
+        lists += [
+            [_Labelled(*row[:5]) for row in played if row.cast],
+            [_Labelled(*row[:5]) for row in played if row.recent],
         ]
         _, made = _named(session, lists)
+        rows = [[made[ident(row.series)] for row in found] for found in lists]
+        ids = list({row.id for found in rows[2:] for row in found})
+        if ids:
+            # No played series sits in a booked list, so only played rows count
+            for key, count in session.execute(replays, {"series_ids": ids}).all():
+                made[key].replays = count
         return HomeSeries(
-            next=[made[ident(row.series)] for row in lists[0]],
-            casts_upcoming=[made[ident(row.series)] for row in lists[1]],
-            casts_recent=[made[ident(row.series)] for row in lists[2]],
+            next=rows[0], casts_upcoming=rows[1], casts_recent=rows[2], recent=rows[3]
         )
 
 
