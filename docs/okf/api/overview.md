@@ -4,7 +4,7 @@ title: API overview
 description: Twenty-three route modules under one FastAPI app, one error envelope, paging with a total header, a search language, and OpenAPI at /docs.
 resource: ../../../app/api/main.py
 tags: [api]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-31T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T16:00:00Z }
 sources:
   - id: router
     resource: ../../../app/api/main.py
@@ -27,17 +27,17 @@ sources:
 | `login.py` | `/login`, `/me` | the admin token login and the session answer |
 | `battlenet.py` | `/users/me/bnet`, `/auth/battlenet/callback` | linking a Battle.net account, which proves a battle tag |
 | `dev_login.py` | `/dev` | a login for local development; every route answers 404 unless `DEV_LOGIN=1` is set on a local machine, and the schema leaves them out |
-| `users.py` | `/users` | players, a member's own battle tags, the admin tag move and merge, bans, blocks, W3Champions sync, history, a player's seasons and series, the meetings of two players |
+| `users.py` | `/users` | players, a member's own battle tags, the admin tag move and merge, bans, blocks, W3Champions sync, history, a player's seasons and series, the series a member cast, the meetings of two players |
 | `teams.py` | `/leagues/{league_id}/teams`, `/events/{event_id}/teams`, `/teams/{team_id}/image` | league-owned teams, event rosters, captains, availability grid, logos; the unscoped logo read is deprecated |
 | `seasons.py` | `/events/{event_id}`, `/achievements` | GNL maps, rounds, signups, ladder reads and badges |
 | `leagues.py` | `/leagues` | leagues |
 | `events.py` | `/events`, `/me/events`, `/me/cup-series`, `/me/announcements`, `/me/team-invites`, `/cup-recurrences` | event CRUD and search, entrants, divisions, stages, standings, the caller's open cup series, announcement role and team invitations, recurring cups |
 | `organizers.py` | `/organizers`, `/organizers/candidates`, `/me/organized-events`, `/events/{event_id}/organizers`, `/events/{event_id}/organizer-candidates` | organizer grants and requests, the players a grant or a co-organizer can go to, the events a caller organizes, an event's organizers |
 | `matches.py` | `/matches` | fixtures |
-| `series.py` | `/series`, `/events/{event_id}/series`, `/casts` | series, event series searches, result kind, casts |
+| `series.py` | `/series`, `/events/{event_id}/series`, `/casts` | series, event series searches, result kind, casts, the stored replays of one series |
 | `cup_series.py` | `/cup-series` | a cup's series: reads, a side's report, a runner's results, lobby places, seats, moves and maps, and the veto |
 | `draft_series.py` | `/draft-series`, `/matches/{match_id}/draft-board` | a captain's proposed series, the Ready, seen and MMR state of one fixture's draft, and every figure its draft board draws |
-| `home.py` | `/home/series`, `/home/series/upcoming` | the home page's cross-event series lists, and every booked series with its casts |
+| `home.py` | `/home/series`, `/home/series/upcoming` | the home page's cross-event series lists, booked and played, and every booked series with its casts |
 | `public.py` | `/signup`, `/player-series`, `/player-availability`, `/player-blocks`, `/player-history`, `/user-info`, `/fantasy-team`, `/fantasy-bet`, `/events/{event_id}/rounds` | a member's own flows, and a captain's read of the hours a pair shares in a round |
 | `maps.py` | `/maps` | maps, the ladder import and the [map sources](../concepts/map-sources.md) |
 | `fantasy.py` | `/fantasy`, `/events/{event_id}/fantasy` | admin fantasy management and event-scoped reads, tiers and breakdowns |
