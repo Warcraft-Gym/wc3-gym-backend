@@ -4,7 +4,7 @@ title: Discord integration
 description: Slash commands arrive through a separate adapter and are checked and answered here, cards are posted and edited under a rate limit, cups announce themselves to the members who opt in, and season roles are mirrored to the guild on a button press.
 resource: ../../../app/services/interactions.py
 tags: [discord]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T13:00:00Z }
 sources:
   - id: interactions
     resource: ../../../app/services/interactions.py
@@ -47,7 +47,7 @@ Six commands have a module under `app/services/commands/`; `/upcoming`, `/leader
 
 # Cards and posts
 
-The app posts a result card, a cast claim card and a start reminder, plus one card per event with Sign up and Check in buttons. Each post is a `discord_post` row so the app can edit it later. The result, cast and reminder cards go to the channels the `settings` rows `results_channel_id` and `content_channel_id` name, and a missing row means no card; the event card goes to the channel the admin names in the body of `POST /events/{id}/discord-post`. Every series write keeps the cards in step through `discord_posts.follow_series`: a new time edits the series cards, a first score posts the result card, a changed score edits it, and a cleared result deletes it with its row, so the next report posts a fresh one. Every cast write keeps them in step as well, through `discord_posts.refresh_series`: a changed channel or a removed claim edits the claim card, and a VOD write, a VOD claim on a played series and a removed claim edit the result card, so a VOD pasted after the result shows there.
+The app posts a result card, a cast claim card and a start reminder, plus one card per event with Sign up and Check in buttons. Each post is a `discord_post` row so the app can edit it later. The result, cast and reminder cards go to the channels the `settings` rows `results_channel_id` and `content_channel_id` name, and a missing row means no card; the event card goes to the channel the admin names in the body of `POST /events/{id}/discord-post`. Every series write keeps the cards in step through `discord_posts.follow_series`: a new time edits the series cards, a first score posts the result card, a changed score edits it, and a cleared result deletes it with its row, so the next report posts a fresh one. Every cast write keeps them in step as well, through `discord_posts.refresh_series`: a changed channel or a removed claim edits the claim card, and a VOD write, a VOD claim on a played series and a removed claim edit the result card, so a VOD pasted after the result shows there. The result card also asks casters for a missing VOD in one line that tags nobody.
 
 A press on the event card answers privately from the presser's `GET /me/events` action, so the card refuses in the words the site uses. A Sign up press on a cup with no place left puts the presser on its waitlist, and the reply says they move in once a place opens or another division fills. A player on the waitlist checks in with the Check in button while the window stands open, as a player who is in does.
 

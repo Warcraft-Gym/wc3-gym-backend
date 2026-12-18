@@ -355,6 +355,46 @@ def test_a_finished_casted_series_shows_with_its_score(
     assert hub["series_played_id"] not in [next_row["id"] for next_row in body["next"]]
 
 
+def played_with_one_cast(hub: dict[str, Any], channel_url: str) -> int:
+    """A played series of yesterday whose only claim links `channel_url`; its id."""
+    with Session() as session:
+        played = fixture_series(
+            session,
+            hub,
+            index=9,
+            players=(hub["player_ids"][0], hub["player_ids"][2]),
+            when=hub["now"] - timedelta(days=1),
+            scored=True,
+        )
+        session.add(
+            SeriesCast(
+                series_id=ident(played),
+                user_id=hub["player_ids"][0],
+                channel_url=channel_url,
+            )
+        )
+        session.commit()
+        return ident(played)
+
+
+def test_a_youtube_stream_cast_rides_in_casts_recent(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    stream = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    played_id = played_with_one_cast(hub, stream)
+    (row,) = read(client)["casts_recent"]
+    assert row["id"] == played_id
+    assert row["cast"] == {"name": "P1", "url": stream}
+
+
+@pytest.mark.parametrize("channel_url", [CHANNEL, "https://www.youtube.com/@gnlcaster"])
+def test_a_channel_cast_with_no_vod_stays_out_of_casts_recent(
+    client: Client, hub: dict[str, Any], channel_url: str
+) -> None:
+    played_with_one_cast(hub, channel_url)
+    assert read(client)["casts_recent"] == []
+
+
 def test_a_started_series_holds_its_place_for_two_hours(
     client: Client, hub: dict[str, Any]
 ) -> None:

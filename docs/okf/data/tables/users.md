@@ -4,7 +4,7 @@ title: users
 description: One person, made by the first way in that meets them and found by any battle tag they hold or by Discord id, with the profile fields the forms write and three sync stamps.
 resource: ../../../../app/models/user.py
 tags: [auth, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-13T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T13:00:00Z }
 verified: { by: process:test_okf, at: 2026-09-24T10:21:07Z }
 sources:
   - id: model
@@ -35,7 +35,7 @@ sources:
 | `mmr` | INTEGER | yes | The MMR typed on the signup or profile form. The W3Champions sync writes `w3cstats`, not this column. |
 | `country` | VARCHAR | yes | ISO 3166-1 alpha-2 code, or a UK nation as `GB-SCT`. Drives the flag on cards. |
 | `timezone` | VARCHAR | yes | IANA zone name. Soft blocks resolve their local times against it. Validated by `KnownTimeZone`. |
-| `twitch_url` | VARCHAR | yes | The player's Twitch channel link. A video link is refused. |
+| `twitch_url` | VARCHAR | yes | The player's Twitch channel link. A video link is refused. The first Twitch claim of a cast fills it when it is empty. |
 | `youtube_url` | VARCHAR | yes | The player's YouTube channel link. A video link is refused. |
 | `avatar_url` | VARCHAR | yes | The Discord avatar the login last read. Written by the login, never by a form. |
 | `race` | VARCHAR | no | Main race: `RANDOM`, `HU`, `OC`, `NE`, `UD`. A form default only; the signup race on the season row decides scoring. |
