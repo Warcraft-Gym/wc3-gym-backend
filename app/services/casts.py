@@ -2,7 +2,7 @@
 
 Any member claims a series once. The owner of a claim, or an admin, changes
 its channel or removes it. A cast the importer wrote has no owner, so only
-an admin touches it.
+an admin touches it. Each write redraws the Discord cards that list the casts.
 """
 
 from datetime import datetime, timedelta
@@ -15,7 +15,12 @@ from app.core.db import Session
 from app.core.exceptions import ApiError, BadRequestError, NotFoundError
 from app.models.discord_post import DiscordPost
 from app.models.series import Series, SeriesPublic, has_result
-from app.models.series_cast import CastPublic, SeriesCast, is_video_url
+from app.models.series_cast import (
+    CastPublic,
+    SeriesCast,
+    channel_host,
+    is_video_url,
+)
 from app.models.types import utcnow
 from app.models.user import User
 from app.services import discord_posts
@@ -24,7 +29,7 @@ from app.services import discord_posts
 WINDOW_BEFORE = timedelta(minutes=30)
 WINDOW_AFTER = timedelta(hours=4)
 
-# How far back last_channel looks for a channel that is not a one-off video URL
+# How far back last_channel looks for a Twitch channel
 LAST_CLAIMS = 10
 
 # The reminder goes out this far before the start. The job behind it runs every
@@ -187,8 +192,10 @@ def claim(
         session.flush()
         rows = _rows(session, series_id)
         over = has_result(series)
-    # A series that is over is claimed for its VOD alone: there is nothing to announce
-    if not over:
+    # A series that is over is claimed for its VOD alone: its result card lists it
+    if over:
+        discord_posts.refresh_series(series_id, (discord_posts.RESULT,))
+    else:
         discord_posts.post_cast(series_id)
     return rows
 
@@ -200,7 +207,10 @@ def update(
         row = _owned(session, series_id, cast_id, user_id, admin)
         row.channel_url = channel_url
         session.flush()
-        return _rows(session, series_id)
+        rows = _rows(session, series_id)
+    # the claim card links the channel, and the result card does when it is the video
+    discord_posts.refresh_series(series_id, (discord_posts.CAST, discord_posts.RESULT))
+    return rows
 
 
 def set_vod(
@@ -212,31 +222,41 @@ def set_vod(
         row.vod_url = vod_url
         row.vod_added_at = utcnow() if vod_url else None
         session.flush()
-        return _rows(session, series_id)
+        rows = _rows(session, series_id)
+    # the result card lists the VODs
+    discord_posts.refresh_series(series_id, (discord_posts.RESULT,))
+    return rows
 
 
 def unclaim(series_id: int, cast_id: int, user_id: int, admin: bool) -> None:
     with Session.begin() as session:
         session.delete(_owned(session, series_id, cast_id, user_id, admin))
-    # the card names the casters, so it has to drop the one who left
-    discord_posts.refresh_series(series_id, (discord_posts.CAST,))
+    # the cards name the casters and their VODs, so they drop the one who left
+    discord_posts.refresh_series(series_id, (discord_posts.CAST, discord_posts.RESULT))
 
 
 def last_channel(user_id: int) -> str | None:
-    """The channel to pre-fill the next claim with: the profile, else the newest claim.
+    """The Twitch channel to pre-fill the next claim with: the profile's, else the
+    newest claim's that is a Twitch channel and not a video.
 
-    A video URL is one stream, not a channel, so it pre-fills nothing: a YouTube
-    caster's last claim carries that stream's watch URL, which the next series
-    must not reuse.
+    A YouTube link never pre-fills: a YouTube cast links the stream itself, pasted
+    for each series, and that stream is its VOD.
     """
     with Session() as session:
         profile = session.get(User, user_id)
-        if profile and (profile.twitch_url or profile.youtube_url):
-            return profile.twitch_url or profile.youtube_url
+        if profile and profile.twitch_url:
+            return profile.twitch_url
         urls = session.scalars(
             select(SeriesCast.channel_url)
             .where(col(SeriesCast.user_id) == user_id)
             .order_by(col(SeriesCast.id).desc())
             .limit(LAST_CLAIMS)
         )
-        return next((url for url in urls if not is_video_url(url)), None)
+        return next(
+            (
+                url
+                for url in urls
+                if channel_host(url) == "twitch.tv" and not is_video_url(url)
+            ),
+            None,
+        )

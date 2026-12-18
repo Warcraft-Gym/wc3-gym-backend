@@ -13,8 +13,11 @@ from app.models.series import Series
 from app.models.series_cast import SeriesCast
 from app.models.settings import Settings
 from app.services import discord
+from tests.test_discord_auth import SESSION
+from tests.test_discord_cast_post import as_member, claim
 
 RESULTS = f"{discord.API_URL}/channels/results/messages"
+VOD = "https://youtu.be/abcDEF12345"
 
 
 def report(
@@ -36,6 +39,28 @@ def report(
 def results_channel() -> None:
     with Session.begin() as session:
         session.add(Settings(key="results_channel_id", value="results"))
+
+
+def cast_before_the_result(
+    client: Client, seeded: dict[str, Any], vod_url: str | None = None
+) -> int:
+    """P1's cast of the open series, claimed while it is still to play; its id."""
+    series_id = seeded["series_open_id"]
+    with Session.begin() as session:
+        session.add(
+            SeriesCast(
+                series_id=series_id,
+                user_id=seeded["player_ids"][0],
+                channel_url="https://twitch.tv/gnlcaster",
+                vod_url=vod_url,
+            )
+        )
+    return client.get(f"/series/{series_id}/casts").json()[0]["id"]
+
+
+def text(call: tuple[str, str, Any]) -> str:
+    """The description of the card a call posted or edited."""
+    return call[2]["embeds"][0]["description"]
 
 
 def test_a_result_posts_once_and_a_correction_edits_it(
@@ -111,3 +136,86 @@ def test_the_same_score_again_and_no_setting_post_nothing(
     replay_uploaded(series_id, 1, 2)
     report(client, series_id, member("2"), 2, 0)
     assert discord_calls == []
+
+
+def test_a_vod_pasted_after_the_result_edits_the_card_and_a_cleared_one_leaves_it(
+    client: Client,
+    discord_calls: list,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    replay_uploaded: Callable[..., None],
+    results_channel: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    series_id = seeded["series_open_id"]
+    cast_id = cast_before_the_result(client, seeded)
+    replay_uploaded(series_id, 1, 2)
+    report(client, series_id, member("2"), 2, 0)
+    assert [call[:2] for call in discord_calls] == [("POST", RESULTS)]
+    assert "**VODs**" not in text(discord_calls[0])
+
+    # The caster pastes the VOD once the games are over
+    first = len(discord_calls)
+    as_member(monkeypatch, "1")
+    vod = f"/series/{series_id}/casts/{cast_id}/vod"
+    resp = client.put(vod, json={"vod_url": VOD}, headers=SESSION)
+    assert resp.status_code == 200, resp.text
+    assert [call[:2] for call in discord_calls[first:]] == [
+        ("PATCH", f"{RESULTS}/msg-1")
+    ]
+    assert f"**VODs**\n- <{VOD}> · P1" in text(discord_calls[first])
+
+    first = len(discord_calls)
+    resp = client.put(vod, json={"vod_url": None}, headers=SESSION)
+    assert resp.status_code == 200, resp.text
+    assert [call[:2] for call in discord_calls[first:]] == [
+        ("PATCH", f"{RESULTS}/msg-1")
+    ]
+    assert "**VODs**" not in text(discord_calls[first])
+
+
+def test_a_vod_claim_after_the_result_edits_the_card(
+    client: Client,
+    discord_calls: list,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    replay_uploaded: Callable[..., None],
+    results_channel: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    series_id = seeded["series_open_id"]
+    replay_uploaded(series_id, 1, 2)
+    report(client, series_id, member("2"), 2, 0)
+    first = len(discord_calls)
+
+    as_member(monkeypatch, "1")
+    claim(client, series_id, vod_url=VOD)
+    assert [call[:2] for call in discord_calls[first:]] == [
+        ("PATCH", f"{RESULTS}/msg-1")
+    ]
+    assert f"**VODs**\n- <{VOD}> · P1" in text(discord_calls[first])
+
+
+def test_an_unclaim_after_the_result_drops_the_vod_from_the_card(
+    client: Client,
+    discord_calls: list,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    replay_uploaded: Callable[..., None],
+    results_channel: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    series_id = seeded["series_open_id"]
+    cast_id = cast_before_the_result(client, seeded, vod_url=VOD)
+    replay_uploaded(series_id, 1, 2)
+    report(client, series_id, member("2"), 2, 0)
+    assert f"- <{VOD}> · P1" in text(discord_calls[0])
+    first = len(discord_calls)
+
+    as_member(monkeypatch, "1")
+    resp = client.delete(f"/series/{series_id}/casts/{cast_id}", headers=SESSION)
+    assert resp.status_code == 204, resp.text
+    assert [call[:2] for call in discord_calls[first:]] == [
+        ("PATCH", f"{RESULTS}/msg-1")
+    ]
+    assert "**VODs**" not in text(discord_calls[first])
