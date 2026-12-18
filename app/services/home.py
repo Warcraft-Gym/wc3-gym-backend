@@ -5,19 +5,22 @@ Three short lists answer the hub in one request. Each list costs one statement
 plus the two collection loads of a reduced series; the round and the stage of
 every row come in one more, and one pass names the race of both sides and rates
 it. None of them grows with the number of rows. The upcoming list is the first
-of those lists without its cap, at the same cost as one list.
+of those lists without its cap, at the same cost as one list. The series one
+member cast answer in the same rows, at the cost of one list and one count.
 """
 
 from datetime import datetime, timedelta
+from functools import cache
 from typing import Any, NamedTuple
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Integer, Select, and_, bindparam, func, or_, select
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col
 
 from app.core.db import Session
+from app.core.exceptions import NotFoundError
 from app.models.base import ident
 from app.models.event_stage import EventStage
 from app.models.home import HomeSeries, HomeSeriesRow, UpcomingSeriesRow
@@ -28,6 +31,7 @@ from app.models.season import Season
 from app.models.series import Series, SeriesPublic
 from app.models.series_cast import SeriesCast
 from app.models.types import utcnow
+from app.models.user import User
 from app.services import derived
 
 # How long each list is; the hub draws no more than this
@@ -118,8 +122,10 @@ def _claimed() -> Select[Any]:
     return select(col(SeriesCast.series_id)).select_from(SeriesCast).correlate(None)
 
 
-def _rows(session: OrmSession, stmt: Select[Any]) -> list[_Labelled]:
-    return [_Labelled(*row) for row in session.execute(stmt).unique().all()]
+def _rows(
+    session: OrmSession, stmt: Select[Any], params: dict[str, Any] | None = None
+) -> list[_Labelled]:
+    return [_Labelled(*row) for row in session.execute(stmt, params).unique().all()]
 
 
 def _rounds(session: OrmSession, series_ids: set[int]) -> dict[int, _Round]:
@@ -238,3 +244,46 @@ def upcoming() -> list[UpcomingSeriesRow]:
             )
             for row in rows
         ]
+
+
+@cache
+def _cast_statements() -> tuple[Select[Any], Select[Any]]:
+    """The member `user_id` with the count of the series they cast, and the
+    page `limit`, `offset` of those series, newest first and the untimed last."""
+    user_id = bindparam("user_id", type_=Integer)
+    cast = _published().where(
+        col(Series.id).in_(_claimed().where(col(SeriesCast.user_id) == user_id))
+    )
+    total = select(func.count()).select_from(cast.subquery()).scalar_subquery()
+    member = select(col(User.id), total.label("total")).where(col(User.id) == user_id)
+    page = (
+        cast.order_by(col(Series.date_time).desc().nulls_last(), col(Series.id).desc())
+        .limit(bindparam("limit", type_=Integer))
+        .offset(bindparam("offset", type_=Integer))
+    )
+    return member, page
+
+
+def casts_of(
+    user_id: int, limit: int, offset: int
+) -> tuple[list[UpcomingSeriesRow], int]:
+    """One page of the series a member cast, of every published event, each
+    with that member's cast alone, and their count. An unknown member raises
+    NotFoundError."""
+    member, page = _cast_statements()
+    with Session() as session:
+        found = session.execute(member, {"user_id": user_id}).first()
+        if found is None:
+            raise NotFoundError(f"User not found: {user_id}")
+        if offset >= found.total:
+            return [], found.total
+        params = {"user_id": user_id, "limit": limit, "offset": offset}
+        rows = _rows(session, page, params)
+        public, made = _named(session, [rows])
+        return [
+            UpcomingSeriesRow.from_row(
+                made[key],
+                [cast for cast in public[key].casts if cast.user_id == user_id],
+            )
+            for key in (ident(row.series) for row in rows)
+        ], found.total
