@@ -4,7 +4,7 @@ title: Events module
 description: One data model for every kind of event, with GNL and KOTH behaviour in their own modules on top, cups on tables and an engine of their own, a phase derived on every read, and the admin's path from a new league to a finished event with awards.
 resource: ../../../app/services/events.py
 tags: [events]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T13:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-19T12:00:00Z }
 sources:
   - id: events
     resource: ../../../app/services/events.py
@@ -93,25 +93,29 @@ An event of a league that drafts its teams (`entrant_kind` is `drafted_teams`) t
 
 # The home hub read
 
-`GET /home/series` is the one read behind the home page's series panels, and it
-crosses every kind: a GNL fixture, a cup bracket and a KOTH night answer side by
-side. It needs no token. It holds three lists, `next` (the five soonest booked
-series), `casts_upcoming` (three of those a caster has claimed)
-and `casts_recent` (the four newest played series whose cast carries a VOD, pasted
-or the stream link that is its own VOD). A
+`GET /home/series` is the one read behind the home page's series panels. Its
+lists hold Gym Newbie League series only, because the home page draws them under
+GNL headings. It needs no token. It holds four lists, `next` (the five soonest booked
+series), `casts_upcoming` (three of those a caster has claimed),
+`casts_recent` (the four newest played series whose cast carries a VOD, pasted
+or the stream link that is its own VOD) and `recent` (the five newest played
+series that carry a time). The two played lists come from one statement. A
 booked series is one with no result whose start is no more than two hours past,
 so a series that is being played right now still has a card and leads the list. A
 draft pairing and an event that is not published never appear. Each row carries
 what a card prints and nothing more: the label in parts (`league`, `event`,
 `stage`, `round`), the two fixture teams, each side as id, name, country, the
 race the row names and one rating, the two map scores, and one cast with its
-link. An empty field is left out of the row, so a reader defaults a missing key
+link. A played row also says whether the series holds a stored replay, `replays`,
+and the most games its format allows, `games`; it never carries the number of
+stored replays, because two files in a best of three tell a 2 to 0. A played row
+names a cast only when that cast carries a VOD. An empty field is left out of the row, so a reader defaults a missing key
 to null. The answer is cacheable at the edge for two minutes. Its worst case is
-twelve fixture rows that each carry two team icon URLs; that body is about seven
-and a half kilobytes raw and under four kilobytes compressed, which is what the
-edge sends. It costs a fixed number of statements, none of them per row.
+seventeen fixture rows that each carry two team icon URLs; that body is about ten
+kilobytes raw and under four kilobytes compressed, the test's guard, which is
+what the edge sends. It costs a fixed number of statements, none of them per row.
 
-`GET /home/series/upcoming` is the page behind the hub's "All upcoming": every booked series of a published event in time order, at most 100, by the same rule as `next`. Each row is the hub row with every claim on it in `casts` in place of the one cast, so a caster claims, edits or leaves a cast from the list. It needs no token, is cacheable at the edge for two minutes, and costs the statements of one hub list, none of them per row.
+`GET /home/series/upcoming` is the page behind the hub's "All upcoming": every booked series of a published event in time order, at most 100, by the same rule as `next`. It crosses every kind: a GNL fixture, a cup bracket and a KOTH night answer side by side. Each row is the hub row with every claim on it in `casts` in place of the one cast, so a caster claims, edits or leaves a cast from the list. It needs no token, is cacheable at the edge for two minutes, and costs the statements of one hub list, none of them per row.
 
 # Cup series
 

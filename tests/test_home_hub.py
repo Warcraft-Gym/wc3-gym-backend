@@ -1,9 +1,11 @@
-"""The home hub read: three short series lists of every event kind in one answer.
+"""The home hub read: four short series lists of the GNL in one answer.
 
 `GET /home/series` needs no token. It answers what is booked next, what a
-caster claimed, and what was cast and has a VOD. A draft pairing and an
-unpublished event never ride in it, and the answer stays small enough to
-travel on every visit to the home page.
+caster claimed, what was cast and has a VOD, and what was played last, of GNL
+events only. A draft pairing and an unpublished event never ride in it, and the
+answer stays small enough to travel on every visit to the home page. The
+upcoming list, `GET /home/series/upcoming`, holds every booked series of every
+event kind.
 """
 
 import gzip
@@ -26,6 +28,7 @@ from app.models.relationships import DBEventRound, DBUserSeasonSignup
 from app.models.season import Season
 from app.models.series import Series
 from app.models.series_cast import SeriesCast
+from app.models.series_replay import DBSeriesReplay
 from app.models.team import Team
 from app.models.types import utcnow
 from app.models.user import User
@@ -38,7 +41,7 @@ CHANNEL = "https://www.twitch.tv/gnlcaster"
 # The wire body of every home page visit stays under this; the raw body is larger
 EGRESS_CEILING = 4096
 # A new field on a row shows here first, before the edge compresses the answer
-RAW_CEILING = 8192
+RAW_CEILING = 10752
 
 
 def event_with_series(
@@ -147,9 +150,22 @@ def fixture_series(
     return series
 
 
+def stored(session: OrmSession, series_id: int, *games: int) -> None:
+    """A stored replay of each of those games of the series."""
+    session.add_all(
+        DBSeriesReplay(
+            series_id=series_id,
+            game_no=game_no,
+            key=f"replays/{series_id}/game{game_no}.w3g",
+        )
+        for game_no in games
+    )
+
+
 @pytest.fixture
 def hub(seeded: dict[str, Any]) -> dict[str, Any]:
-    """A GNL series, a cup series and a KOTH series booked in that order.
+    """A GNL series, a cup series and a KOTH series booked in that order. The
+    hub lists hold the GNL one alone; the upcoming list holds all three.
 
     The GNL players hold a season signup and a W3C rating, so their row names
     a race and a rating.
@@ -207,11 +223,12 @@ def read(client: Client) -> dict[str, Any]:
     return resp.json()
 
 
-def test_the_hub_answers_every_event_kind_in_time_order(
+def test_the_upcoming_list_answers_every_event_kind_in_time_order(
     client: Client, hub: dict[str, Any]
 ) -> None:
-    body = read(client)
-    rows = body["next"]
+    """The upcoming list labels each event kind; the hub answers the GNL row
+    alone, in the same shape."""
+    rows = read_upcoming(client)
     assert [row["id"] for row in rows] == [
         hub["series_open_id"],
         hub["cup_series_id"],
@@ -247,7 +264,10 @@ def test_the_hub_answers_every_event_kind_in_time_order(
     }
     assert gnl["player2"]["mmr"] == 1300
     assert "player1_score" not in gnl
-    assert "cast" not in gnl
+
+    (hub_row,) = read(client)["next"]
+    assert "cast" not in hub_row
+    assert hub_row == {key: value for key, value in gnl.items() if key != "casts"}
 
 
 def test_a_draft_pairing_and_an_unpublished_event_never_show(
@@ -267,9 +287,9 @@ def test_a_draft_pairing_and_an_unpublished_event_never_show(
         )
         event_with_series(
             session,
-            name="Hidden Cup",
-            short_name="HC",
-            kind=EventKind.cup,
+            name="Hidden Season",
+            short_name="HS",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(first, second),
@@ -278,12 +298,8 @@ def test_a_draft_pairing_and_an_unpublished_event_never_show(
         )
         session.commit()
 
-    # Both would sort ahead of every booked series, and neither is in the answer
-    assert [row["id"] for row in read(client)["next"]] == [
-        hub["series_open_id"],
-        hub["cup_series_id"],
-        hub["koth_series_id"],
-    ]
+    # Both would sort ahead of the booked GNL series, and neither is in the answer
+    assert [row["id"] for row in read(client)["next"]] == [hub["series_open_id"]]
 
 
 def test_a_claimed_series_rides_in_casts_upcoming(
@@ -292,7 +308,7 @@ def test_a_claimed_series_rides_in_casts_upcoming(
     with Session() as session:
         session.add(
             SeriesCast(
-                series_id=hub["cup_series_id"],
+                series_id=hub["series_open_id"],
                 user_id=hub["player_ids"][0],
                 channel_url=CHANNEL,
             )
@@ -301,10 +317,10 @@ def test_a_claimed_series_rides_in_casts_upcoming(
 
     body = read(client)
     (row,) = body["casts_upcoming"]
-    assert row["id"] == hub["cup_series_id"]
+    assert row["id"] == hub["series_open_id"]
     assert row["cast"] == {"name": "P1", "url": CHANNEL}
     # The same series still sits in the next list, with the same cast
-    assert body["next"][1]["cast"]["url"] == CHANNEL
+    assert body["next"][0]["cast"]["url"] == CHANNEL
     assert body["casts_recent"] == []
 
 
@@ -395,6 +411,353 @@ def test_a_channel_cast_with_no_vod_stays_out_of_casts_recent(
     assert read(client)["casts_recent"] == []
 
 
+def test_recent_holds_the_played_series_newest_first(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """Newest first, the later id first at the same time, of published GNL
+    events only, a fixture or a stage series. A series with no result or no
+    time never rides in it."""
+    now = hub["now"]
+    first, second, third, fourth = hub["player_ids"]
+    with Session() as session:
+        gnl = fixture_series(
+            session,
+            hub,
+            index=9,
+            players=(first, third),
+            when=now - timedelta(days=1),
+            scored=True,
+        )
+        playoff = event_with_series(
+            session,
+            name="Season 1 Playoffs",
+            short_name="SP",
+            kind=EventKind.gnl,
+            stage_name=None,
+            round_name=None,
+            players=(second, fourth),
+            when=now - timedelta(days=1),
+        )
+        playoff.player1_score, playoff.player2_score = 2, 0
+        # Each of these is newer than every row that rides
+        untimed = fixture_series(
+            session,
+            hub,
+            index=10,
+            players=(second, fourth),
+            when=now - timedelta(hours=1),
+            scored=True,
+        )
+        untimed.date_time = None
+        hidden = event_with_series(
+            session,
+            name="Hidden Season",
+            short_name="HS",
+            kind=EventKind.gnl,
+            stage_name=None,
+            round_name=None,
+            players=(first, second),
+            when=now - timedelta(hours=2),
+            published=False,
+        )
+        hidden.player1_score, hidden.player2_score = 2, 1
+        fixture_series(
+            session,
+            hub,
+            index=11,
+            players=(first, fourth),
+            when=now - timedelta(hours=3),
+            scored=False,
+        )
+        session.commit()
+        gnl_id, playoff_id = ident(gnl), ident(playoff)
+
+    rows = read(client)["recent"]
+    assert [row["id"] for row in rows] == [playoff_id, gnl_id, hub["series_played_id"]]
+    assert (rows[0]["event"], rows[0]["player1_score"]) == ("Season 1 Playoffs", 2)
+
+
+def test_recent_holds_at_most_five(client: Client, hub: dict[str, Any]) -> None:
+    """Six played series of this week and the seeded one: the five newest ride."""
+    with Session() as session:
+        made = [
+            ident(
+                fixture_series(
+                    session,
+                    hub,
+                    index=index,
+                    players=(hub["player_ids"][0], hub["player_ids"][2]),
+                    when=hub["now"] - timedelta(days=index),
+                    scored=True,
+                )
+            )
+            for index in range(1, 7)
+        ]
+        session.commit()
+
+    assert [row["id"] for row in read(client)["recent"]] == made[:5]
+
+
+def test_a_played_row_tells_whether_it_has_replays(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """Both played lists mark a row with a stored replay, never with how many:
+    two files of a best of three would tell a sweep. A row with none and a
+    booked row carry no mark."""
+    with Session() as session:
+        session.add(
+            SeriesCast(
+                series_id=hub["series_played_id"],
+                user_id=hub["player_ids"][0],
+                channel_url=CHANNEL,
+                vod_url=VOD,
+            )
+        )
+        stored(session, hub["series_played_id"], 1, 2)
+        # A result taken back keeps its replays, so a booked series may hold one
+        stored(session, hub["series_open_id"], 1)
+        bare = fixture_series(
+            session,
+            hub,
+            index=9,
+            players=(hub["player_ids"][0], hub["player_ids"][2]),
+            when=hub["now"] - timedelta(days=1),
+            scored=True,
+        )
+        session.commit()
+        bare_id = ident(bare)
+
+    body = read(client)
+    newest, oldest = body["recent"]
+    assert (newest["id"], oldest["id"]) == (bare_id, hub["series_played_id"])
+    assert "replays" not in newest
+    assert oldest["replays"] is True
+    assert oldest["cast"] == {"name": "P1", "url": VOD}
+    (cast,) = body["casts_recent"]
+    assert (cast["id"], cast["replays"]) == (hub["series_played_id"], True)
+    assert body["next"][0]["id"] == hub["series_open_id"]
+    assert all("replays" not in row for row in body["next"])
+
+
+def test_a_played_row_names_the_most_games_its_format_allows(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The rule of the replay slots: a best of three holds three games, a best
+    of five five, and a series with no fixture the best-of-three default. A
+    booked row names none."""
+    from app.services import replays
+
+    _, second, _, fourth = hub["player_ids"]
+    with Session() as session:
+        playoff = event_with_series(
+            session,
+            name="Season 1 Playoffs",
+            short_name="SP",
+            kind=EventKind.gnl,
+            stage_name=None,
+            round_name=None,
+            players=(second, fourth),
+            when=hub["now"] - timedelta(days=1),
+        )
+        playoff.player1_score, playoff.player2_score = 2, 0
+        session.commit()
+        playoff_id = ident(playoff)
+
+    body = read(client)
+    rows = {row["id"]: row["games"] for row in body["recent"]}
+    assert rows == {playoff_id: 3, hub["series_played_id"]: 3}
+    assert rows == {key: replays.max_games(key) for key in rows}
+    assert all("games" not in row for row in body["next"])
+
+    with Session() as session:
+        season = session.get(Season, hub["season_id"])
+        assert season is not None
+        season.map_rules = "veto,veto,veto,veto,veto"
+        session.commit()
+    rows = {row["id"]: row["games"] for row in read(client)["recent"]}
+    assert rows == {playoff_id: 3, hub["series_played_id"]: 5}
+    assert rows == {key: replays.max_games(key) for key in rows}
+
+
+def test_a_channel_cast_with_no_vod_rides_in_recent_with_no_cast(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The card of a played series opens a VOD or nothing, never a channel."""
+    played_id = played_with_one_cast(hub, CHANNEL)
+    body = read(client)
+    assert body["casts_recent"] == []
+    row = body["recent"][0]
+    assert row["id"] == played_id
+    assert "cast" not in row
+
+
+def played_by_day(hub: dict[str, Any], days: range, vods: set[int]) -> list[int]:
+    """A played fixture for each of `days` days ago, newest first, with a VOD
+    cast on the days in `vods`; their ids."""
+    first, _, third, _ = hub["player_ids"]
+    made = []
+    with Session() as session:
+        for day in days:
+            row = fixture_series(
+                session,
+                hub,
+                index=day,
+                players=(first, third),
+                when=hub["now"] - timedelta(days=day),
+                scored=True,
+            )
+            if day in vods:
+                session.add(
+                    SeriesCast(
+                        series_id=ident(row),
+                        user_id=first,
+                        channel_url=CHANNEL,
+                        vod_url=VOD,
+                    )
+                )
+            made.append(ident(row))
+        session.commit()
+    return made
+
+
+def test_both_played_lists_stay_full_when_they_share_no_row(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The four newest series with a VOD are all older than the five newest played."""
+    ids = played_by_day(hub, range(1, 10), vods={6, 7, 8, 9})
+    body = read(client)
+    assert [row["id"] for row in body["recent"]] == ids[:5]
+    assert [row["id"] for row in body["casts_recent"]] == ids[5:]
+    assert all("cast" not in row for row in body["recent"])
+
+
+def test_a_newest_played_series_with_a_vod_rides_in_both_lists(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    ids = played_by_day(hub, range(1, 8), vods={1, 7})
+    body = read(client)
+    assert [row["id"] for row in body["recent"]] == ids[:5]
+    assert [row["id"] for row in body["casts_recent"]] == [ids[0], ids[6]]
+    assert body["recent"][0] == body["casts_recent"][0]
+    assert body["recent"][0]["cast"] == {"name": "P1", "url": VOD}
+
+
+def test_the_played_lists_hold_gnl_series_only(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """A cup and a KOTH night played yesterday, each cast with a VOD, stay out
+    of both played lists, while the GNL series played earlier rides in both.
+    The booked cup and KOTH series stay out of the booked list."""
+    first, second, third, fourth = hub["player_ids"]
+    with Session() as session:
+        session.add(
+            SeriesCast(
+                series_id=hub["series_played_id"],
+                user_id=first,
+                channel_url=CHANNEL,
+                vod_url=VOD,
+            )
+        )
+        for name, short_name, kind, players in (
+            ("Winter Cup", "WC", EventKind.cup, (first, second)),
+            ("Friday KOTH", "FK", EventKind.koth, (third, fourth)),
+        ):
+            other = event_with_series(
+                session,
+                name=name,
+                short_name=short_name,
+                kind=kind,
+                stage_name=None,
+                round_name=None,
+                players=players,
+                when=hub["now"] - timedelta(days=1),
+            )
+            other.player1_score, other.player2_score = 2, 0
+            session.add(
+                SeriesCast(
+                    series_id=ident(other),
+                    user_id=first,
+                    channel_url=CHANNEL,
+                    vod_url=VOD,
+                )
+            )
+        session.commit()
+
+    body = read(client)
+    assert [row["id"] for row in body["recent"]] == [hub["series_played_id"]]
+    assert [row["id"] for row in body["casts_recent"]] == [hub["series_played_id"]]
+    assert [row["id"] for row in body["next"]] == [hub["series_open_id"]]
+
+
+def test_newer_cup_series_do_not_push_a_gnl_series_out_of_recent(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The cap of five counts GNL series alone."""
+    first, second, _, _ = hub["player_ids"]
+    with Session() as session:
+        for index in range(5):
+            cup = event_with_series(
+                session,
+                name=f"Weekly Cup {index}",
+                short_name=f"WC{index}",
+                kind=EventKind.cup,
+                stage_name=None,
+                round_name=None,
+                players=(first, second),
+                when=hub["now"] - timedelta(hours=index + 1),
+            )
+            cup.player1_score, cup.player2_score = 2, 1
+        session.commit()
+
+    assert [row["id"] for row in read(client)["recent"]] == [hub["series_played_id"]]
+
+
+def test_the_booked_lists_hold_gnl_series_only(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The booked cup and KOTH series, each claimed, stay out of both booked
+    lists while the claimed GNL series rides in both; the upcoming list holds
+    all three."""
+    first = hub["player_ids"][0]
+    with Session() as session:
+        session.add_all(
+            SeriesCast(series_id=hub[key], user_id=first, channel_url=CHANNEL)
+            for key in ("series_open_id", "cup_series_id", "koth_series_id")
+        )
+        session.commit()
+
+    body = read(client)
+    assert [row["id"] for row in body["next"]] == [hub["series_open_id"]]
+    assert [row["id"] for row in body["casts_upcoming"]] == [hub["series_open_id"]]
+    assert [row["id"] for row in read_upcoming(client)] == [
+        hub["series_open_id"],
+        hub["cup_series_id"],
+        hub["koth_series_id"],
+    ]
+
+
+def test_sooner_cup_series_do_not_push_a_gnl_series_out_of_next(
+    client: Client, hub: dict[str, Any]
+) -> None:
+    """The cap of five counts GNL series alone."""
+    first, second, _, _ = hub["player_ids"]
+    with Session() as session:
+        for index in range(5):
+            event_with_series(
+                session,
+                name=f"Weekly Cup {index}",
+                short_name=f"WC{index}",
+                kind=EventKind.cup,
+                stage_name=None,
+                round_name=None,
+                players=(first, second),
+                when=hub["now"] + timedelta(minutes=10 * (index + 1)),
+            )
+        session.commit()
+
+    assert [row["id"] for row in read(client)["next"]] == [hub["series_open_id"]]
+
+
 def test_a_started_series_holds_its_place_for_two_hours(
     client: Client, hub: dict[str, Any]
 ) -> None:
@@ -405,9 +768,9 @@ def test_a_started_series_holds_its_place_for_two_hours(
     with Session() as session:
         live = event_with_series(
             session,
-            name="Live Cup",
-            short_name="LC",
-            kind=EventKind.cup,
+            name="Live Playoffs",
+            short_name="LP",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(first, second),
@@ -415,9 +778,9 @@ def test_a_started_series_holds_its_place_for_two_hours(
         )
         stale = event_with_series(
             session,
-            name="Stale Cup",
-            short_name="SC",
-            kind=EventKind.cup,
+            name="Stale Playoffs",
+            short_name="TP",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(first, third),
@@ -425,9 +788,9 @@ def test_a_started_series_holds_its_place_for_two_hours(
         )
         scored = event_with_series(
             session,
-            name="Scored Cup",
-            short_name="CC",
-            kind=EventKind.cup,
+            name="Scored Playoffs",
+            short_name="CP",
+            kind=EventKind.gnl,
             stage_name=None,
             round_name=None,
             players=(second, fourth),
@@ -449,8 +812,13 @@ def test_a_started_series_holds_its_place_for_two_hours(
     assert [row["id"] for row in body["casts_upcoming"]] == [live_id]
 
 
-def test_an_empty_database_answers_three_empty_lists(client: Client) -> None:
-    assert read(client) == {"next": [], "casts_upcoming": [], "casts_recent": []}
+def test_an_empty_database_answers_four_empty_lists(client: Client) -> None:
+    assert read(client) == {
+        "next": [],
+        "casts_upcoming": [],
+        "casts_recent": [],
+        "recent": [],
+    }
 
 
 def test_the_hub_read_is_cacheable_at_the_edge(
@@ -467,16 +835,31 @@ def test_the_hub_read_is_cacheable_at_the_edge(
 def test_the_hub_costs_a_fixed_number_of_statements(
     client: Client, hub: dict[str, Any]
 ) -> None:
-    """Three list statements, their to-one and collection loads each, and one
-    pass that names and rates every side. None of them grows with the rows."""
+    """Thirty-one statements: three list statements with their to-one and
+    collection loads each, one of them reading both played lists, one for the
+    rounds and stages, one that names the played rows with a stored replay,
+    and one pass that names and rates every side. None of them grows with the
+    rows. The booked list holds a fixture and a stage series of the GNL, and
+    the claimed list the stage series."""
     from app.services import home
 
+    first, _, third, _ = hub["player_ids"]
     with Session() as session:
+        playoff = event_with_series(
+            session,
+            name="Season 1 Playoffs",
+            short_name="SP",
+            kind=EventKind.gnl,
+            stage_name="Playoffs",
+            round_name=None,
+            players=(first, third),
+            when=hub["now"] + timedelta(hours=4),
+        )
         session.add_all(
             [
                 SeriesCast(
-                    series_id=hub["cup_series_id"],
-                    user_id=hub["player_ids"][0],
+                    series_id=ident(playoff),
+                    user_id=first,
                     channel_url=CHANNEL,
                 ),
                 SeriesCast(
@@ -491,9 +874,9 @@ def test_the_hub_costs_a_fixed_number_of_statements(
 
     with count_statements() as tally:
         answer = home.series()
-    assert len(answer.next) == 3
+    assert [len(answer.next), len(answer.casts_upcoming)] == [2, 1]
     # one of them tells the running events from the finished ones
-    assert tally[0] == 30
+    assert tally[0] == 31
 
 
 def test_the_worst_case_answer_stays_under_the_egress_ceiling(
@@ -503,8 +886,10 @@ def test_the_worst_case_answer_stays_under_the_egress_ceiling(
 
     A GNL fixture row is the worst case: it carries two teams on top of what a
     cup row holds, each with an icon URL of the length the blob store writes.
-    Nine fixtures fill the three lists with twelve rows, and no two of them
-    share a team, so nothing in the answer repeats.
+    Fourteen fixtures fill the four lists with seventeen rows. The five newest
+    played ones hold no VOD, so the recent list shares no row with the cast
+    one, every played row has stored replays, and no two fixtures share a
+    team.
     """
     now = utcnow()
     first, second, third, fourth = seeded["player_ids"]
@@ -522,7 +907,7 @@ def test_the_worst_case_answer_stays_under_the_egress_ceiling(
             session.add(
                 W3CStats(user_id=user_id, race=Race.OC, wc3_season=20, mmr=1400 + index)
             )
-        for index in range(9):
+        for index in range(14):
             booked = index < 5
             row = fixture_series(
                 session,
@@ -534,12 +919,12 @@ def test_the_worst_case_answer_stays_under_the_egress_ceiling(
                 else now - timedelta(days=index),
                 scored=not booked,
             )
-            # Three of the booked rows are claimed, and every played one has a VOD
+            # Three of the booked rows are claimed, and the four oldest played have a VOD
             if booked and index < 3:
                 session.add(
                     SeriesCast(series_id=ident(row), user_id=first, channel_url=CHANNEL)
                 )
-            if not booked:
+            if index >= 10:
                 session.add(
                     SeriesCast(
                         series_id=ident(row),
@@ -548,10 +933,15 @@ def test_the_worst_case_answer_stays_under_the_egress_ceiling(
                         vod_url=VOD,
                     )
                 )
+            if not booked:
+                stored(session, ident(row), 1, 2, 3)
         session.commit()
 
     answer = read(client)
-    assert [len(answer[key]) for key in answer] == [5, 3, 4]
+    assert [len(answer[key]) for key in answer] == [5, 3, 4, 5]
+    assert not {row["id"] for row in answer["recent"]} & {
+        row["id"] for row in answer["casts_recent"]
+    }
     body = json.dumps(answer, separators=(",", ":")).encode()
     # The edge and every browser speak gzip, so the packed body is what crosses the wire
     packed = gzip.compress(body)
