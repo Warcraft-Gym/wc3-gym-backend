@@ -1,7 +1,8 @@
 """The shapes of the home hub read.
 
-The hub prints series of every event kind side by side, so a row carries the
-context label in parts and nothing the card does not draw. The player shape is
+The upcoming list and a member's casts print series of every event kind side
+by side, so a row carries the context label in parts and nothing the card does
+not draw. The player shape is
 this read's own: the reduced user of the other list reads carries links, ids
 and stamps the hub never prints, and the hub answers four lists in one request.
 """

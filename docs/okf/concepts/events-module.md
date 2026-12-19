@@ -4,7 +4,7 @@ title: Events module
 description: One data model for every kind of event, with GNL and KOTH behaviour in their own modules on top, cups on tables and an engine of their own, a phase derived on every read, and the admin's path from a new league to a finished event with awards.
 resource: ../../../app/services/events.py
 tags: [events]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T16:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-19T12:00:00Z }
 sources:
   - id: events
     resource: ../../../app/services/events.py
@@ -112,8 +112,8 @@ stored replays, because two files in a best of three tell a 2 to 0. A played row
 names a cast only when that cast carries a VOD. An empty field is left out of the row, so a reader defaults a missing key
 to null. The answer is cacheable at the edge for two minutes. Its worst case is
 seventeen fixture rows that each carry two team icon URLs; that body is about ten
-kilobytes raw and under one kilobyte compressed, which is what the
-edge sends. It costs a fixed number of statements, none of them per row.
+kilobytes raw and under four kilobytes compressed, the test's guard, which is
+what the edge sends. It costs a fixed number of statements, none of them per row.
 
 `GET /home/series/upcoming` is the page behind the hub's "All upcoming": every booked series of a published event in time order, at most 100, by the same rule as `next`. It crosses every kind: a GNL fixture, a cup bracket and a KOTH night answer side by side. Each row is the hub row with every claim on it in `casts` in place of the one cast, so a caster claims, edits or leaves a cast from the list. It needs no token, is cacheable at the edge for two minutes, and costs the statements of one hub list, none of them per row.
 
