@@ -281,6 +281,47 @@ def test_the_replays_of_a_missing_match(client: Client) -> None:
     assert client.get("/matches/999999/replays").status_code == 404
 
 
+def test_a_series_answers_its_replays_in_game_order_with_no_token(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+    blob_store: dict[str, bytes],
+    replay_uploaded: Callable[..., None],
+) -> None:
+    series_id = seeded["series_open_id"]
+    replay_uploaded(series_id, 1, 2, 3)
+    reported = report(client, series_id, member("2"), p1=2, p2=1)
+    assert reported.status_code == 200, reported.text
+
+    resp = client.get(f"/series/{series_id}/replays")
+    assert resp.status_code == 200, resp.text
+    listed = resp.json()
+    assert [r["game_no"] for r in listed] == [1, 2, 3]
+    assert listed == reported.json()["replays"]
+    assert all(blob_store[r["url"]] == REPLAY_BYTES for r in listed)
+
+
+def test_a_series_with_no_replay_answers_an_empty_list(
+    client: Client, seeded: dict[str, Any]
+) -> None:
+    """A series that is not there answers the same empty list."""
+    for series_id in (seeded["series_played_id"], 999999):
+        resp = client.get(f"/series/{series_id}/replays")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+
+
+def test_the_replays_of_a_series_are_cached_at_the_edge(
+    client: Client, seeded: dict[str, Any]
+) -> None:
+    resp = client.get(f"/series/{seeded['series_played_id']}/replays")
+    assert resp.headers["cache-control"] == (
+        "public, s-maxage=120, stale-while-revalidate=600"
+    )
+    # this client sends no Origin, and the copy the edge stores must still read in a browser
+    assert resp.headers["access-control-allow-origin"] == "*"
+
+
 def test_a_deleted_series_or_season_drops_its_replays_from_the_store(
     client: Client,
     seeded: dict[str, Any],

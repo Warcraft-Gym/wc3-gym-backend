@@ -1,5 +1,11 @@
 # Bundle history
 
+## 2026-12-18
+
+* **Add**: `GET /users/{user_id}/casts` answers the series a member cast, newest first and paged, each with that member's cast alone, edge cached as running. [Series reporting](concepts/series-reporting.md), [response shapes](api/response-shapes.md).
+* **Add**: `GET /series/{series_id}/replays` answers the stored replay of each game of one series, open and edge cached as running. [Series reporting](concepts/series-reporting.md).
+* **Update**: `GET /home/series` holds a fourth list, `recent`, the five newest played series; a played row says whether it holds a replay and the most games its format allows, never the count of stored replays. All four lists of that read hold GNL series only; `GET /home/series/upcoming` keeps every kind. [Events module](concepts/events-module.md).
+
 ## 2026-12-14
 
 * **Update**: a repeat `POST /signup` while the season is `open` with `signups_open` on updates the race of the member's signup row and keeps its `played_as`. An admin's `POST /events/{event_id}/signups` never changes the race of a player already signed up. [GNL season](concepts/gnl-season.md) states it.
