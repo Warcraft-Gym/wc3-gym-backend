@@ -30,22 +30,13 @@ _RACE_NAMES = {
 
 
 class RoleKind(enum.Enum):
-    """What earns a bound Discord role. The name is the stored value."""
+    """Which rule of a season earns a bound Discord role: the season role,
+    a team's role or the fantasy role. The name is the stored value."""
 
-    admin = "admin"
-    captain = "captain"
+    # Postgres cannot drop an enum label, so its rolekind type keeps older ones no row holds
     team = "team"
     fantasy = "fantasy"
     gnl_participant = "gnl_participant"
-    champion = "champion"
-
-
-class RoleScope(enum.Enum):
-    """Which seasons a bound Discord role reads. The name is the stored value."""
-
-    current = "current"
-    season = "season"
-    all = "all"
 
 
 class EntrantKind(enum.Enum):

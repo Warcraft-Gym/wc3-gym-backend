@@ -4,7 +4,7 @@ title: Set up the Discord side
 description: Create the application, let the production build register the slash commands and upload the emojis, place the bot role, and point the channel settings rows at the right channels.
 resource: ../../../justfile
 tags: [discord]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-26T14:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-27T15:00:00Z }
 stale_after: 2027-03-14T00:00:00Z
 sources:
   - id: justfile
@@ -26,11 +26,11 @@ sources:
 4. In the guild, place the bot's role directly above the season and team roles and below everything else, with Manage Roles. A bot manages only roles below its own; a role higher up is out of its reach on purpose.
 5. Set the `settings` rows `results_channel_id` and `content_channel_id` to the channels the cards go to. Before a write test against staging, point them at a test channel; a staging row may name a live channel.
 6. For cup announcements, set `announcement_channel_id` to the channel and `announcement_role_id` to the role members take on Home. Place the role below the bot's role, and bind it to no role kind, so the role sync leaves it alone. Give the bot Create Public Threads and Send Messages in Threads in that channel: each cup's draw and series go to a thread of its own there.
-7. Add the Discord role bindings under Config > Discord roles. New bindings start ignored; mark one synced to let the button manage it.
+7. Switch on the Server Members intent on the bot in the Developer Portal: the role sync reads the member list. Under Config > Discord roles, open the season, pick a role for the season role, each team and the fantasy league, and check each rule's list before Sync all. Switch on automatic sync for the season that is running once its teams are settled.
 
 # Facts
 
 - The production build's Discord step never fails the build. A missing `DISCORD_*` value skips it, and a Discord that refuses or cannot be reached prints a warning in the build log. After a release that changes the guild or the application, the build log reads `Discord commands registered` with the command names.
-- The guild the backend reads is a maintainers' decision. Changing it needs new role ids in the bindings.
+- The guild the backend reads is a maintainers' decision. Changing it needs new role ids in the season rules.
 - The bot's token can read a channel over REST; it cannot write forum tags without Manage Threads.
 - Test posts to a test channel use `allowed_mentions: {"parse": []}` so nobody is pinged.

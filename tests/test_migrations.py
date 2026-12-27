@@ -112,6 +112,8 @@ BEFORE_CHECKIN_MINUTES = "c5f8e1b3d907"
 BEFORE_CHECKIN_CLOSE = "d3a8f6c1b294"
 # The revision before the settings rows only the old bot read are dropped
 BEFORE_OLD_BOT_SETTINGS = "d47305003af9"
+# The revision before each Discord role binding became a rule of one season
+BEFORE_SEASON_RULES = "f4a9c2e7d138"
 
 
 def comparable(
@@ -360,7 +362,7 @@ def test_the_team_roles_and_the_captain_role_become_bindings(tmp_path: Path) -> 
             )
         )
 
-    upgrade_to(url, "head")
+    upgrade_to(url, BEFORE_SEASON_RULES)
     with engine.connect() as connection:
         assert connection.execute(
             text(
@@ -576,7 +578,7 @@ def test_a_binding_that_names_a_season_becomes_a_season_binding(tmp_path: Path) 
             )
         )
 
-    upgrade_to(url, "head")
+    upgrade_to(url, BEFORE_SEASON_RULES)
     with engine.connect() as connection:
         assert connection.execute(
             text("SELECT id, scope FROM discord_role_binding ORDER BY id")
@@ -590,7 +592,7 @@ def test_a_binding_that_names_a_season_becomes_a_season_binding(tmp_path: Path) 
 
 def test_the_hidden_roles_table_is_created_and_dropped(tmp_path: Path) -> None:
     url = fresh_database(tmp_path, "hidden-roles")
-    upgrade_to_head(url)
+    upgrade_to(url, BEFORE_SEASON_RULES)
     engine = create_engine(url)
 
     assert "discord_role_hidden" in inspect(engine).get_table_names()
@@ -2025,3 +2027,72 @@ def test_the_old_bot_settings_go_and_every_other_setting_stays(tmp_path: Path) -
     with engine.connect() as connection:
         keys = connection.execute(text("SELECT key FROM settings ORDER BY key")).all()
     assert [key for (key,) in keys] == sorted(kept)
+
+
+def test_each_binding_becomes_a_rule_of_one_season(tmp_path: Path) -> None:
+    """A binding of the current or every season moves into the current GNL
+    season, a season binding keeps its season, and what no season can hold
+    goes; the downgrade marks every rule a synced season binding."""
+    url = fresh_database(tmp_path, "season-rules")
+    upgrade_to(url, BEFORE_SEASON_RULES)
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO event (id, name, series_per_round, kind) VALUES "
+                "(1, 'Season 1', 2, 'gnl'), (2, 'Season 2', 2, 'gnl')"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO settings (key, value) VALUES ('current_gnl_season', '2')")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO teams (id, name, league_id) VALUES "
+                "(1, 'Alpha', (SELECT id FROM league WHERE name = 'GNL')), "
+                "(2, 'Beta', (SELECT id FROM league WHERE name = 'GNL'))"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO team_season (team_id, season_id) VALUES (1, 2)")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO discord_role_binding "
+                "(id, kind, scope, season_id, team_id, discord_role, synced) VALUES "
+                "(1, 'team', 'all', NULL, 1, 'alpha', TRUE), "
+                "(2, 'team', 'current', NULL, 2, 'beta', TRUE), "
+                "(3, 'gnl_participant', 'season', 1, NULL, 'season-1', FALSE), "
+                "(4, 'captain', 'current', NULL, NULL, 'captains', TRUE), "
+                "(5, 'fantasy', 'current', NULL, NULL, 'fantasy', FALSE), "
+                "(6, 'champion', 'season', 1, NULL, 'champions', TRUE)"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO discord_role_hidden (discord_role) VALUES ('muted')")
+        )
+
+    upgrade_to_head(url)
+    with engine.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT id, kind, season_id, team_id, discord_role "
+                "FROM discord_role_binding ORDER BY id"
+            )
+        ).all() == [
+            (1, "team", 2, 1, "alpha"),
+            (3, "gnl_participant", 1, None, "season-1"),
+            (5, "fantasy", 2, None, "fantasy"),
+        ]
+    columns = {
+        column["name"] for column in inspect(engine).get_columns("discord_role_binding")
+    }
+    assert not {"scope", "synced"} & columns
+    assert "discord_role_hidden" not in inspect(engine).get_table_names()
+
+    downgrade_to(url, BEFORE_SEASON_RULES)
+    with engine.connect() as connection:
+        assert connection.execute(
+            text("SELECT id, scope, synced FROM discord_role_binding ORDER BY id")
+        ).all() == [(1, "season", 1), (3, "season", 1), (5, "season", 1)]
+    assert "discord_role_hidden" in inspect(engine).get_table_names()

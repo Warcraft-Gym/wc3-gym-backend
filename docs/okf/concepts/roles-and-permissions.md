@@ -4,7 +4,7 @@ title: Roles and permissions
 description: Four roles decided by the database and the guild, ownership checked per row, reads open and writes admin-only, and an admin view-as switch.
 resource: ../../../app/api/deps.py
 tags: [auth]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-01T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-27T15:00:00Z }
 sources:
   - id: deps
     resource: ../../../app/api/deps.py
@@ -57,4 +57,4 @@ An admin sends `X-View-As: captain|member|guest` to be treated as that role for 
 
 # Discord roles are a mirror
 
-The database is the source. A binding in `discord_role_binding` names a Discord role and a kind (`admin`, `captain`, `team`, `fantasy`, `gnl_participant`, `champion`) with a scope (`current`, `season`, `all`). A manual sync grants what is missing and takes back only bound roles the account no longer earns. Admin and coach roles are hand-managed in the guild and excluded from the sync. Sync is a button, never automatic. See [Discord integration](discord-integration.md) and [the decision](../decisions/app-managed-roles.md).
+The database is the source. Each season holds its own rules in `discord_role_binding`: the season role (`gnl_participant`), one role per team (`team`) and the fantasy role (`fantasy`). A roster row or a captain seat earns the season role and that team's role; a fantasy team earns the fantasy role. A sync of a season grants each rule's role to whoever earns it and takes it from every other holder, and touches no role the season's rules leave out. Admin, captain and champion roles are hand-managed in the guild. Automatic sync follows the one season the `discord_role_sync_season` setting names, and is off without it. See [Discord integration](discord-integration.md) and [the decision](../decisions/app-managed-roles.md).

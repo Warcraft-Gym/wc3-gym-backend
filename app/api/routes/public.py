@@ -284,9 +284,6 @@ def public_create_user(
     except Exception as we:  # a refused sync must not fail the signup
         logger.warning(f"W3C sync failed after signup for user {user.id}: {we}")
 
-    # The account is new to the guild's eyes; give it the roles it earns
-    discord_roles.sync([user.id])
-
     if not user:
         raise ApiError(500, {"error": "user_creation_failed"})
     if closed:
@@ -307,8 +304,6 @@ def withdraw_own_signup(
     if user_id is None:
         raise NotFoundError("No profile for this account")
     season_service.withdraw_own_signup(event_id, user_id)
-    # A signup earns roles, so taking it back gives them back as well
-    discord_roles.sync([user_id])
 
 
 @router.get("/player-series")

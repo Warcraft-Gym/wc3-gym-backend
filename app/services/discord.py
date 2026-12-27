@@ -26,13 +26,15 @@ API_URL = "https://discord.com/api/v10"
 REQUEST_TIMEOUT = 10
 # The longest a channel call waits out a rate limit before it gives up.
 RETRY_WAIT_LIMIT = 5.0
-# Seconds a guild membership answer is reused before the bot asks again.
+# Seconds a guild membership answer, or the whole member list, is reused before the bot asks again.
 ROLE_TTL = 60.0
 # Minutes a thread stays in the channel list after its last message: a week,
 # Discord's longest; a new message brings an archived thread back.
 THREAD_ARCHIVE_MINUTES = 10080
 # The longest name Discord takes for a thread.
 THREAD_NAME_LIMIT = 100
+# What a read of the guild that Discord did not answer tells the admin.
+GUILD_SILENT = "Discord did not answer. Try again in a minute."
 
 # One connection pool for every Discord call, so a call pays no new TCP handshake.
 _session = requests.Session()
@@ -40,6 +42,8 @@ _session = requests.Session()
 _roles: dict[str, tuple[float, str]] = {}
 # application id -> emoji id by name, filled only by a successful read
 _emojis: dict[str, dict[str, str]] = {}
+# (monotonic expiry, every guild member) of the last full listing
+_member_list: tuple[float, list[dict[str, Any]]] | None = None
 
 
 def _user_get(access_token: str, path: str) -> requests.Response:
@@ -85,15 +89,24 @@ def avatar_url(account: dict[str, Any]) -> str | None:
     return f"https://cdn.discordapp.com/avatars/{account['id']}/{avatar}.png"
 
 
+def _bot_call(method: str, url: str, **kwargs: Any) -> requests.Response:  # noqa: ANN401  # requests' own keywords
+    """One call as the bot. A rate limit names its wait, and one wait is
+    enough at the pace the bot keeps; a second 429 is the caller's answer."""
+    response = _session.request(method, url, timeout=REQUEST_TIMEOUT, **kwargs)
+    if response.status_code == 429:
+        wait = float(response.json().get("retry_after", RETRY_WAIT_LIMIT))
+        sleep(min(wait, RETRY_WAIT_LIMIT))
+        response = _session.request(method, url, timeout=REQUEST_TIMEOUT, **kwargs)
+    return response
+
+
 def _bot_get(path: str) -> requests.Response | None:
     """A guild read as the bot; None with no bot token or when Discord is unreachable."""
     headers = _bot_headers()
     if not headers:
         return None
     try:
-        return _session.request(
-            "GET", f"{API_URL}{path}", headers=headers, timeout=REQUEST_TIMEOUT
-        )
+        return _bot_call("GET", f"{API_URL}{path}", headers=headers)
     except requests.RequestException as error:
         logger.warning("Discord read failed for %s: %s", path, error)
         return None
@@ -124,6 +137,11 @@ def _bot_headers() -> dict[str, str] | None:
     return {"Authorization": f"Bot {token}"} if token else None
 
 
+def connected() -> bool:
+    """Whether a bot token is configured, so the guild can be read at all."""
+    return _bot_headers() is not None
+
+
 def set_role(discord_id: str, role_id: str, grant: bool) -> bool:
     """Grant or revoke a guild role, and say whether Discord took it.
 
@@ -137,9 +155,7 @@ def set_role(discord_id: str, role_id: str, grant: bool) -> bool:
     method = "PUT" if grant else "DELETE"
     url = f"{API_URL}/guilds/{guild_id}/members/{discord_id}/roles/{role_id}"
     try:
-        response = _session.request(
-            method, url, headers=headers, timeout=REQUEST_TIMEOUT
-        )
+        response = _bot_call(method, url, headers=headers)
     except requests.RequestException as error:
         logger.warning("Discord role write failed for %s: %s", discord_id, error)
         return False
@@ -149,16 +165,37 @@ def set_role(discord_id: str, role_id: str, grant: bool) -> bool:
             discord_id,
             response.status_code,
         )
+    else:
+        _note_role(discord_id, role_id, grant)
     return response.ok
+
+
+def _note_role(discord_id: str, role_id: str, grant: bool) -> None:
+    """Keep the cached member list true after a role write that went through."""
+    if _member_list is None:
+        return
+    for member in _member_list[1]:
+        if member["user"]["id"] != discord_id:
+            continue
+        roles = member.setdefault("roles", [])
+        if grant and role_id not in roles:
+            roles.append(role_id)
+        elif not grant and role_id in roles:
+            roles.remove(role_id)
+        return
 
 
 def guild_member_list() -> list[dict[str, Any]] | None:
     """Every guild member, paged; None when the guild has no answer.
 
-    One paged listing instead of one read per account. Needs the Server
-    Members intent on the bot; a refusal answers None and the caller falls
-    back to member reads.
+    One paged listing instead of one read per account, reused for ROLE_TTL
+    seconds so the reads of one page share it. Needs the Server Members
+    intent on the bot.
     """
+    global _member_list
+    # shortcut: per-process cache like role_for, so each instance reads its own list; share it if 429s come back
+    if _member_list is not None and _member_list[0] > monotonic():
+        return _member_list[1]
     guild_id = os.getenv("DISCORD_GUILD_ID", "")
     members: list[dict[str, Any]] = []
     after = "0"
@@ -173,8 +210,20 @@ def guild_member_list() -> list[dict[str, Any]] | None:
         page = response.json()
         members += page
         if len(page) < 1000:
+            _member_list = (monotonic() + ROLE_TTL, members)
             return members
         after = page[-1]["user"]["id"]
+
+
+def member_name(member: dict[str, Any]) -> str:
+    """The name a guild member goes by in the guild."""
+    user = member.get("user", {})
+    return str(
+        member.get("nick")
+        or user.get("global_name")
+        or user.get("username")
+        or user.get("id", "")
+    )
 
 
 def guild_members() -> dict[str, set[str]] | None:
@@ -190,6 +239,8 @@ def guild_roles() -> list[GuildRole]:
 
     A role is manageable when it sits below the bot's own highest role and
     Discord does not manage it itself, which is exactly what the bot can grant.
+    When the bot's own roles cannot be read, the answer is 502, never a list
+    that shows every role out of reach.
     """
     guild_id = os.getenv("DISCORD_GUILD_ID", "")
     response = _bot_get(f"/guilds/{guild_id}/roles")
@@ -204,7 +255,9 @@ def guild_roles() -> list[GuildRole]:
     held = members.get(bot_id)
     if held is None:
         bot = _bot_get(f"/guilds/{guild_id}/members/{bot_id}") if bot_id else None
-        held = set(bot.json().get("roles", [])) if bot is not None and bot.ok else set()
+        if bot is None or not bot.ok:
+            raise ApiError(502, {"error": GUILD_SILENT})
+        held = set(bot.json().get("roles", []))
     top = max((positions.get(role_id, 0) for role_id in held), default=0)
     counts = Counter(
         role_id for roles_held in members.values() for role_id in roles_held
@@ -280,24 +333,9 @@ def _channel_call(
     if not headers:
         return None
     try:
-        response = _session.request(
-            method,
-            f"{API_URL}/channels/{path}",
-            headers=headers,
-            json=message,
-            timeout=REQUEST_TIMEOUT,
+        response = _bot_call(
+            method, f"{API_URL}/channels/{path}", headers=headers, json=message
         )
-        # A rate limit names its wait; one wait is enough for the pace discord_posts keeps
-        if response.status_code == 429:
-            wait = float(response.json().get("retry_after", RETRY_WAIT_LIMIT))
-            sleep(min(wait, RETRY_WAIT_LIMIT))
-            response = _session.request(
-                method,
-                f"{API_URL}/channels/{path}",
-                headers=headers,
-                json=message,
-                timeout=REQUEST_TIMEOUT,
-            )
     except requests.RequestException as error:
         logger.warning("Discord channel call failed for %s: %s", path, error)
         return None

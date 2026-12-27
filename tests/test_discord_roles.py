@@ -1,8 +1,9 @@
-"""What the database says a Discord account should hold, and the sync of it.
+"""The rules of a season, who earns each Discord role they name, and the sync.
 
-The guild is stood in for: `discord._session.request` answers the member read
-and records the role writes. Without DISCORD_BOT_TOKEN nothing is called at
-all, and the suite fails any call a test did not stand in for.
+The guild is stood in for: `discord._session.request` answers the member list
+and the member reads and records the role writes. Without DISCORD_BOT_TOKEN
+nothing is called at all, and the suite fails any call a test did not stand
+in for.
 """
 
 from pathlib import Path
@@ -12,12 +13,12 @@ import pytest
 from httpx2 import Client
 
 from app.core.db import Session
-from app.models.admin_grant import AdminGrant
 from app.models.base import ident
 from app.models.discord_role_binding import DiscordRoleBinding
-from app.models.enums import EventKind, Race, RoleKind, RoleScope
+from app.models.enums import Race, RoleKind
 from app.models.relationships import DBTeamSeasonCaptain, DBUserSeasonSignup
 from app.models.season import Season
+from app.models.settings import Settings
 from app.models.user import User
 from app.models.user_team_season import DBUserTeamSeason
 from app.services import discord, discord_roles
@@ -25,6 +26,7 @@ from tests.seed import active
 from tests.test_discord_auth import GUILD_ID, FakeResponse
 
 MEMBERS = f"{discord.API_URL}/guilds/{GUILD_ID}/members"
+LIST = f"{MEMBERS}?limit=1000&after=0"
 
 # The guild list the bot reads: it holds bot-role, so only what sits under it is its to grant.
 ROLES = [
@@ -35,23 +37,36 @@ ROLES = [
 ]
 
 
-def _bind(
-    kind: RoleKind, role: str, synced: bool = True, **columns: int | RoleScope
-) -> int:
+def _bind(kind: RoleKind, role: str, season_id: int, team_id: int | None = None) -> int:
     with Session() as session:
         binding = DiscordRoleBinding(
-            kind=kind, discord_role=role, synced=synced, **columns
+            kind=kind, discord_role=role, season_id=season_id, team_id=team_id
         )
         session.add(binding)
         session.commit()
         return ident(binding)
 
 
-def _expected(user_id: int) -> set[str]:
+def _user(name: str, discord_id: str) -> int:
     with Session() as session:
-        user = session.get(User, user_id)
-        assert user
-        return discord_roles.expected_roles_of([user], session)[ident(user)]
+        user = User(
+            name=name,
+            battle_tags=active(f"{name}#1"),
+            discordTag=name.lower() if discord_id else "",
+            discordId=discord_id,
+            race="HU",
+        )
+        session.add(user)
+        session.commit()
+        return ident(user)
+
+
+def _roster(user_id: int, team_id: int, season_id: int) -> None:
+    with Session() as session:
+        session.add(
+            DBUserTeamSeason(user_id=user_id, team_id=team_id, season_id=season_id)
+        )
+        session.commit()
 
 
 def _captain(team_id: int, season_id: int, user_id: int) -> None:
@@ -62,26 +77,36 @@ def _captain(team_id: int, season_id: int, user_id: int) -> None:
         session.commit()
 
 
-def _later_season() -> int:
-    """A second season, which the roles follow as the current one."""
+def _auto(season_id: int) -> None:
+    """Turn automatic sync on for that season."""
     with Session() as session:
-        later = Season(name="Season 2", series_per_round=2)
-        session.add(later)
+        session.add(Settings(key=discord_roles.AUTO_SEASON, value=str(season_id)))
         session.commit()
-        return ident(later)
 
 
 def _guild(
-    monkeypatch: pytest.MonkeyPatch, roles: dict[str, list[str]]
+    monkeypatch: pytest.MonkeyPatch,
+    roles: dict[str, list[str]],
+    names: dict[str, str] | None = None,
+    refuse: set[str] | None = None,
 ) -> list[tuple[str, str]]:
-    """Answer the member reads with those roles and record every call."""
+    """Answer the member list and reads with those roles, refuse the role
+    writes named, and record every call."""
     calls: list[tuple[str, str]] = []
+    known = names or {}
 
     def request(method: str, url: str, **kwargs: object) -> FakeResponse:
         calls.append((method, url))
         if url.startswith(f"{MEMBERS}?"):
             return FakeResponse(
-                200, [{"user": {"id": id}, "roles": held} for id, held in roles.items()]
+                200,
+                [
+                    {
+                        "user": {"id": id, "username": known.get(id, f"u{id}")},
+                        "roles": held,
+                    }
+                    for id, held in roles.items()
+                ],
             )
         if url == f"{discord.API_URL}/users/@me":
             return FakeResponse(200, {"id": "bot"})
@@ -89,7 +114,12 @@ def _guild(
             return FakeResponse(200, {"roles": ["bot-role"]})
         if url.endswith("/roles"):
             return FakeResponse(200, ROLES)
-        return FakeResponse(200, {"roles": roles.get(url.rsplit("/", 1)[-1], [])})
+        if method in ("PUT", "DELETE"):
+            return FakeResponse(403 if url in (refuse or set()) else 204, {})
+        member = url.rsplit("/", 1)[-1]
+        if member not in roles:
+            return FakeResponse(404, {})
+        return FakeResponse(200, {"roles": roles[member]})
 
     monkeypatch.setenv("DISCORD_BOT_TOKEN", "a-bot-token")
     monkeypatch.setenv("DISCORD_GUILD_ID", GUILD_ID)
@@ -97,261 +127,476 @@ def _guild(
     return calls
 
 
-def test_an_admin_binding_is_never_synced(
-    monkeypatch: pytest.MonkeyPatch, seeded: dict[str, Any]
-) -> None:
-    """The admin role is hand-managed: a grant earns nothing, a held role stays."""
-    _bind(RoleKind.admin, "admin-role")
-    with Session() as session:
-        session.add(AdminGrant(discord_id="1", granted_by="admin"))
-        session.commit()
-
-    assert _expected(seeded["player_ids"][0]) == set()
-    calls = _guild(monkeypatch, {"2": ["admin-role"]})
-    assert discord_roles.sync([seeded["player_ids"][1]]) == []
-    assert calls == [("GET", f"{MEMBERS}/2")]
+def _view(client: Client, headers: dict[str, str], season_id: int) -> dict[str, Any]:
+    resp = client.get(f"/config/discord-roles?season_id={season_id}", headers=headers)
+    assert resp.status_code == 200, resp.text
+    return dict(resp.json())
 
 
-def test_granting_an_admin_writes_no_guild_role(
+def _rule(view: dict[str, Any], label: str) -> dict[str, Any]:
+    return next(rule for rule in view["rules"] if rule["label"] == label)
+
+
+def _names(accounts: list[dict[str, Any]]) -> list[str]:
+    return [account["name"] for account in accounts]
+
+
+EVERYONE = {"1": [], "2": [], "3": [], "4": []}
+
+
+def test_the_view_lists_every_rule_of_the_season_bound_or_not(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     auth_headers: dict[str, str],
     seeded: dict[str, Any],
 ) -> None:
-    """The grant takes its name from the users row and leaves the guild alone."""
-    _bind(RoleKind.admin, "admin-role")
-    calls = _guild(monkeypatch, {})
+    """The season role, each team of the season by name, and the fantasy role;
+    a rule with no role lists who would get it."""
+    _guild(monkeypatch, EVERYONE)
 
-    resp = client.post("/config/admins", json={"discord_id": "1"}, headers=auth_headers)
+    view = _view(client, auth_headers, seeded["season_id"])
 
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["name"] == "P1"
+    assert view["season_id"] == seeded["season_id"]
+    assert view["auto_season_id"] is None
+    assert view["connected"] is True
+    assert [
+        (rule["kind"], rule["team_id"], rule["label"], rule["binding_id"])
+        for rule in view["rules"]
+    ] == [
+        ("gnl_participant", None, "Season role", None),
+        ("team", seeded["team_a_id"], "Alpha", None),
+        ("team", seeded["team_b_id"], "Beta", None),
+        ("fantasy", None, "Fantasy league", None),
+    ]
+    assert _names(_rule(view, "Season role")["add"]) == ["P1", "P2", "P3", "P4"]
+    assert _names(_rule(view, "Alpha")["add"]) == ["P1", "P2"]
+    # The seeded fantasy team belongs to P1
+    assert _names(_rule(view, "Fantasy league")["add"]) == ["P1"]
+
+
+def test_a_captain_earns_the_team_and_season_roles_and_a_signup_earns_none(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """A captain seat counts like a roster row; a signup with no team counts for nothing."""
+    captain = _user("Cap", "5")
+    _captain(seeded["team_a_id"], seeded["season_id"], captain)
+    hopeful = _user("Hopeful", "6")
+    with Session() as session:
+        session.add(
+            DBUserSeasonSignup(
+                user_id=hopeful, season_id=seeded["season_id"], race=Race.HU
+            )
+        )
+        session.commit()
+    _guild(monkeypatch, {**EVERYONE, "5": [], "6": []})
+
+    view = _view(client, auth_headers, seeded["season_id"])
+
+    assert _names(_rule(view, "Season role")["add"]) == ["Cap", "P1", "P2", "P3", "P4"]
+    assert _names(_rule(view, "Alpha")["add"]) == ["Cap", "P1", "P2"]
+    assert _names(_rule(view, "Beta")["add"]) == ["P3", "P4"]
+
+
+def test_the_view_names_who_loses_the_role_and_who_cannot_be_reached(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """Every holder who does not earn it loses it, a guild member with no app
+    account too; an earner outside the guild or with no Discord is skipped."""
+    binding = _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    unlinked = _user("Unlinked", "")
+    _roster(unlinked, seeded["team_a_id"], seeded["season_id"])
+    # P2 is not in the guild; P3 plays for Beta; 77 has no app account
+    _guild(
+        monkeypatch,
+        {"1": ["team-a"], "3": ["team-a"], "4": [], "77": ["team-a"]},
+        names={"77": "lurker"},
+    )
+
+    rule = _rule(_view(client, auth_headers, seeded["season_id"]), "Alpha")
+
+    assert rule["binding_id"] == binding
+    assert rule["discord_role"] == "team-a"
+    assert rule["add"] == []
+    assert rule["unchanged"] == 1
+    assert rule["remove"] == [
+        {
+            "user_id": seeded["player_ids"][2],
+            "discord_id": "3",
+            "name": "P3",
+            "reason": None,
+        },
+        {"user_id": None, "discord_id": "77", "name": "lurker", "reason": None},
+    ]
+    assert [(one["name"], one["reason"]) for one in rule["skipped"]] == [
+        ("P2", "not_in_server"),
+        ("Unlinked", "no_discord"),
+    ]
+
+
+def test_a_sync_applies_the_view_and_names_what_discord_refused(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """One member list serves the sync and the view after it, which the role
+    writes kept true."""
+    _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    calls = _guild(
+        monkeypatch,
+        {"1": [], "2": [], "3": ["team-a"]},
+        refuse={f"{MEMBERS}/2/roles/team-a"},
+    )
+
+    resp = client.post(
+        "/config/discord-roles/sync",
+        json={"season_id": seeded["season_id"]},
+        headers=auth_headers,
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "applied": 2,
+        "refused": [
+            {
+                "user_id": seeded["player_ids"][1],
+                "discord_id": "2",
+                "name": "P2",
+                "discord_role": "team-a",
+                "grant": True,
+            }
+        ],
+    }
+    assert calls == [
+        ("GET", LIST),
+        ("PUT", f"{MEMBERS}/1/roles/team-a"),
+        ("PUT", f"{MEMBERS}/2/roles/team-a"),
+        ("DELETE", f"{MEMBERS}/3/roles/team-a"),
+    ]
+    rule = _rule(_view(client, auth_headers, seeded["season_id"]), "Alpha")
+    assert (_names(rule["add"]), rule["remove"], rule["unchanged"]) == (["P2"], [], 1)
+    assert [call for call in calls if call[1] == LIST] == [("GET", LIST)]
+
+
+def test_a_sync_of_named_rules_leaves_the_others_alone(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    team = _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    _bind(RoleKind.gnl_participant, "gnl", seeded["season_id"])
+    calls = _guild(monkeypatch, {"1": [], "2": []})
+
+    resp = client.post(
+        "/config/discord-roles/sync",
+        json={"season_id": seeded["season_id"], "binding_ids": [team]},
+        headers=auth_headers,
+    )
+
+    assert resp.json() == {"applied": 2, "refused": []}
+    assert [url for method, url in calls if method == "PUT"] == [
+        f"{MEMBERS}/1/roles/team-a",
+        f"{MEMBERS}/2/roles/team-a",
+    ]
+
+
+def test_a_role_only_another_season_names_is_left_alone(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """Last season's role stays with its holders; this season's sync never reads it."""
+    with Session() as session:
+        later = Season(name="Season 2", series_per_round=2)
+        session.add(later)
+        session.commit()
+        later_id = ident(later)
+    _bind(RoleKind.team, "alpha-old", seeded["season_id"], seeded["team_a_id"])
+    calls = _guild(monkeypatch, {"1": ["alpha-old"], "2": ["alpha-old"]})
+
+    resp = client.post(
+        "/config/discord-roles/sync", json={"season_id": later_id}, headers=auth_headers
+    )
+
+    assert resp.json() == {"applied": 0, "refused": []}
+    assert calls == [("GET", LIST)]
+
+
+def test_the_page_reads_the_member_list_once(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """The role picker and the season view share one listing."""
+    calls = _guild(monkeypatch, EVERYONE)
+
+    client.get("/config/discord-guild-roles", headers=auth_headers)
+    _view(client, auth_headers, seeded["season_id"])
+
+    assert calls.count(("GET", LIST)) == 1
+
+
+def test_a_rate_limit_is_waited_out_once(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    calls = _guild(monkeypatch, EVERYONE)
+    answer = discord._session.request
+    limited = [FakeResponse(429, {"retry_after": 0.25})]
+    monkeypatch.setattr(
+        discord._session,
+        "request",
+        lambda method, url, **kw: (
+            limited.pop() if limited else answer(method, url, **kw)
+        ),
+    )
+    waits: list[float] = []
+    monkeypatch.setattr(discord, "sleep", waits.append)
+
+    view = _view(client, auth_headers, seeded["season_id"])
+
+    assert waits == [0.25]
+    assert view["connected"] is True
+    assert calls == [("GET", LIST)]
+
+
+def test_a_guild_that_does_not_answer_is_a_502_not_an_empty_list(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """Neither the view nor the picker reads a refusal as nobody holding a role."""
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "a-bot-token")
+    monkeypatch.setenv("DISCORD_GUILD_ID", GUILD_ID)
+    monkeypatch.setattr(discord, "sleep", lambda _: None)
+
+    def request(method: str, url: str, **kwargs: object) -> FakeResponse:
+        if url.endswith("/roles"):
+            return FakeResponse(200, ROLES)
+        if url == f"{discord.API_URL}/users/@me":
+            return FakeResponse(200, {"id": "bot"})
+        return FakeResponse(429, {"retry_after": 1})
+
+    monkeypatch.setattr(discord._session, "request", request)
+
+    view = client.get(
+        f"/config/discord-roles?season_id={seeded['season_id']}", headers=auth_headers
+    )
+    roles = client.get("/config/discord-guild-roles", headers=auth_headers)
+
+    assert (view.status_code, view.json()) == (502, {"error": discord.GUILD_SILENT})
+    assert (roles.status_code, roles.json()) == (502, {"error": discord.GUILD_SILENT})
+
+
+def test_without_a_bot_token_the_view_shows_who_earns_and_nothing_is_written(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """The suite fails any call a test did not stand in for, so this proves none goes out."""
+    monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
+    _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    _auto(seeded["season_id"])
+
+    view = _view(client, auth_headers, seeded["season_id"])
+    resp = client.post(
+        "/config/discord-roles/sync",
+        json={"season_id": seeded["season_id"]},
+        headers=auth_headers,
+    )
+
+    assert view["connected"] is False
+    assert _names(_rule(view, "Alpha")["add"]) == ["P1", "P2"]
+    assert resp.status_code == 503, resp.text
+    assert discord_roles.sync_accounts([seeded["player_ids"][0]]).applied == 0
+
+
+def test_a_roster_change_calls_discord_for_nothing_while_automatic_sync_is_off(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    calls = _guild(monkeypatch, EVERYONE)
+
+    resp = client.post(
+        f"/events/{seeded['season_id']}/teams/{seeded['team_a_id']}/players",
+        json={"player_ids": [seeded["player_ids"][2]]},
+        headers=auth_headers,
+    )
+
+    assert resp.status_code == 200, resp.text
     assert calls == []
 
 
-def test_a_signup_earns_the_participant_role(seeded: dict[str, Any]) -> None:
-    """A player signed up for the season earns it with no roster row."""
-    _bind(RoleKind.gnl_participant, "gnl")
-    with Session() as session:
-        waiting = User(
-            name="Sub",
-            battle_tags=active("Sub#8"),
-            discordTag="sub",
-            discordId="8",
-            race="HU",
-        )
-        session.add(waiting)
-        session.commit()
-        waiting_id = ident(waiting)
-        session.add(
-            DBUserSeasonSignup(
-                user_id=waiting_id, season_id=seeded["season_id"], race=Race.HU
-            )
-        )
-        session.commit()
-
-    assert _expected(waiting_id) == {"gnl"}
-
-
-def test_a_captain_seat_earns_the_captain_role_and_the_team_role(
-    seeded: dict[str, Any],
-) -> None:
-    """P3 captains Alpha without playing for it, so both roles follow."""
-    _bind(RoleKind.captain, "captain-role")
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-    _captain(seeded["team_a_id"], seeded["season_id"], seeded["player_ids"][2])
-
-    assert _expected(seeded["player_ids"][2]) == {"captain-role", "team-a"}
-
-
-def test_a_roster_earns_the_team_role_and_the_participant_role(
-    seeded: dict[str, Any],
-) -> None:
-    """P1 plays for Alpha this season; P3 plays for Beta, so not Alpha's role."""
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-    _bind(RoleKind.gnl_participant, "gnl")
-
-    assert _expected(seeded["player_ids"][0]) == {"team-a", "gnl"}
-    assert _expected(seeded["player_ids"][2]) == {"gnl"}
-
-
-def test_a_captain_earns_no_participant_role(seeded: dict[str, Any]) -> None:
-    """The participant role is for players; a captain sitting out earns none."""
-    _bind(RoleKind.gnl_participant, "gnl")
-    _bind(RoleKind.captain, "captain-role")
-    with Session() as session:
-        outsider = User(
-            name="Cap",
-            battle_tags=active("Cap#7"),
-            discordTag="cap",
-            discordId="7",
-            race="HU",
-        )
-        session.add(outsider)
-        session.commit()
-        outsider_id = outsider.id
-    assert outsider_id
-    _captain(seeded["team_a_id"], seeded["season_id"], outsider_id)
-
-    assert _expected(outsider_id) == {"captain-role"}
-
-
-def test_a_fantasy_captain_earns_the_fantasy_role(seeded: dict[str, Any]) -> None:
-    """P1 drafted a fantasy team this season, P2 did not."""
-    _bind(RoleKind.fantasy, "fantasy")
-
-    assert _expected(seeded["player_ids"][0]) == {"fantasy"}
-    assert _expected(seeded["player_ids"][1]) == set()
-
-
-def test_a_champion_binding_crowns_the_seasons_standings_winner(
-    seeded: dict[str, Any],
-) -> None:
-    """Alpha won the seeded season 2-1, so its roster earns the role."""
-    _bind(
-        RoleKind.champion,
-        "champion",
-        scope=RoleScope.season,
-        season_id=seeded["season_id"],
-    )
-
-    assert _expected(seeded["player_ids"][0]) == {"champion"}
-    assert _expected(seeded["player_ids"][2]) == set()
-
-
-def test_a_season_binding_outlives_its_season(seeded: dict[str, Any]) -> None:
-    """Season 2 is current, but P1's season 1 roles are kept, not stripped."""
-    later_id = _later_season()
-    one = RoleScope.season
-    _bind(RoleKind.gnl_participant, "gnl-1", scope=one, season_id=seeded["season_id"])
-    _bind(RoleKind.gnl_participant, "gnl-2", scope=one, season_id=later_id)
-    _bind(RoleKind.fantasy, "fantasy-1", scope=one, season_id=seeded["season_id"])
-    _bind(RoleKind.champion, "champion-1", scope=one, season_id=seeded["season_id"])
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-
-    # P1 played, drafted and won in season 1; the team role reads the current season
-    assert _expected(seeded["player_ids"][0]) == {"gnl-1", "fantasy-1", "champion-1"}
-
-
-def test_with_no_setting_the_roles_follow_the_newest_gnl_season(
-    seeded: dict[str, Any],
-) -> None:
-    """A KOTH night newer than the GNL season is not the current season."""
-    with Session() as session:
-        session.add(Season(name="KOTH 1", kind=EventKind.koth, series_per_round=1))
-        session.commit()
-    assert discord_roles.current_season() == seeded["season_id"]
-
-
-def test_a_captain_binding_scoped_to_every_season_reads_an_old_seat(
-    seeded: dict[str, Any],
-) -> None:
-    """P3 captained Alpha in season 1; only the all scope still earns it in season 2."""
-    _captain(seeded["team_a_id"], seeded["season_id"], seeded["player_ids"][2])
-    _later_season()
-    _bind(RoleKind.captain, "captain-now")
-    _bind(RoleKind.captain, "captain-ever", scope=RoleScope.all)
-
-    assert _expected(seeded["player_ids"][2]) == {"captain-ever"}
-
-
-def test_a_team_binding_scoped_to_every_season_reads_an_old_roster(
-    seeded: dict[str, Any],
-) -> None:
-    """P1 played for Alpha in season 1 and P3 for Beta, so only P1 earns Alpha's role."""
-    _later_season()
-    _bind(RoleKind.team, "team-a-now", team_id=seeded["team_a_id"])
-    _bind(
-        RoleKind.team, "team-a-ever", scope=RoleScope.all, team_id=seeded["team_a_id"]
-    )
-
-    assert _expected(seeded["player_ids"][0]) == {"team-a-ever"}
-    assert _expected(seeded["player_ids"][2]) == set()
-
-
-def test_participant_and_fantasy_scoped_to_every_season_read_an_old_season(
-    seeded: dict[str, Any],
-) -> None:
-    """P1 played and drafted in season 1; P2 only played, so no fantasy role."""
-    _later_season()
-    _bind(RoleKind.gnl_participant, "gnl-ever", scope=RoleScope.all)
-    _bind(RoleKind.fantasy, "fantasy-ever", scope=RoleScope.all)
-    _bind(RoleKind.gnl_participant, "gnl-now")
-
-    assert _expected(seeded["player_ids"][0]) == {"gnl-ever", "fantasy-ever"}
-    assert _expected(seeded["player_ids"][1]) == {"gnl-ever"}
-
-
-def test_sync_grants_what_is_missing_and_removes_only_bound_roles(
-    monkeypatch: pytest.MonkeyPatch, seeded: dict[str, Any]
-) -> None:
-    """A role no binding names is the guild's business, not the app's."""
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-    _bind(RoleKind.captain, "captain-role")
-    calls = _guild(monkeypatch, {"1": ["captain-role", "unbound-role"]})
-
-    reports = discord_roles.sync([seeded["player_ids"][0]])
-
-    assert [(one.missing, one.extra) for one in reports] == [
-        (["team-a"], ["captain-role"])
-    ]
-    assert calls == [
-        ("GET", f"{MEMBERS}/1"),
-        ("PUT", f"{MEMBERS}/1/roles/team-a"),
-        ("DELETE", f"{MEMBERS}/1/roles/captain-role"),
-    ]
-
-
-def test_the_report_names_every_account_the_guild_disagrees_with(
+def test_automatic_sync_follows_the_rules_of_its_season(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     auth_headers: dict[str, str],
     seeded: dict[str, Any],
 ) -> None:
-    """One row per account with a diff; an account in step is left out."""
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-    _guild(monkeypatch, {"2": ["team-a"]})
+    """A player joining a team gets its role and the season role, and one
+    leaving it loses the team role."""
+    _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    _bind(RoleKind.gnl_participant, "gnl", seeded["season_id"])
+    _auto(seeded["season_id"])
+    calls = _guild(monkeypatch, {"1": ["team-a", "gnl"], "3": ["gnl"]})
 
-    resp = client.get("/config/discord-roles", headers=auth_headers)
+    path = f"/events/{seeded['season_id']}/teams/{seeded['team_a_id']}/players"
+    client.post(
+        path, json={"player_ids": [seeded["player_ids"][2]]}, headers=auth_headers
+    )
+    client.request(
+        "DELETE",
+        path,
+        json={"player_ids": [seeded["player_ids"][0]]},
+        headers=auth_headers,
+    )
 
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == [
-        {
-            "user_id": seeded["player_ids"][0],
-            "discord_id": "1",
-            "name": "P1",
-            "missing": ["team-a"],
-            "extra": [],
-        }
+    assert calls == [
+        ("GET", f"{MEMBERS}/3"),
+        ("PUT", f"{MEMBERS}/3/roles/team-a"),
+        ("GET", f"{MEMBERS}/1"),
+        ("DELETE", f"{MEMBERS}/1/roles/team-a"),
+        ("DELETE", f"{MEMBERS}/1/roles/gnl"),
     ]
 
 
-def test_a_full_report_reads_the_guild_once(
-    monkeypatch: pytest.MonkeyPatch, seeded: dict[str, Any]
-) -> None:
-    """Six or more accounts list the guild instead of reading each member."""
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
+def test_team_roles_reads_one_season(seeded: dict[str, Any]) -> None:
+    """The match announcement and the export tag the role of their own season."""
     with Session() as session:
-        for n in range(6):
-            session.add(
-                User(
-                    name=f"U{n}",
-                    battle_tags=active(f"U{n}#1"),
-                    discordTag=f"u{n}",
-                    discordId=f"9{n}",
-                    race="HU",
-                )
-            )
+        later = Season(name="Season 2", series_per_round=2)
+        session.add(later)
         session.commit()
-    calls = _guild(monkeypatch, {"1": ["team-a"], "2": [], "90": ["team-a"]})
+        later_id = ident(later)
+    _bind(RoleKind.team, "alpha-1", seeded["season_id"], seeded["team_a_id"])
+    _bind(RoleKind.team, "alpha-2", later_id, seeded["team_a_id"])
+    _bind(RoleKind.gnl_participant, "gnl-1", seeded["season_id"])
 
-    reports = discord_roles.report()
+    assert discord_roles.team_roles(seeded["season_id"]) == {
+        seeded["team_a_id"]: "alpha-1"
+    }
+    assert discord_roles.team_roles(later_id) == {seeded["team_a_id"]: "alpha-2"}
 
-    assert calls == [("GET", f"{MEMBERS}?limit=1000&after=0")]
-    assert [(one.discord_id, one.missing, one.extra) for one in reports] == [
-        ("2", ["team-a"], []),
-        ("90", [], ["team-a"]),
-    ]
+
+def test_a_rule_is_created_changed_and_deleted(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    season = seeded["season_id"]
+    created = client.post(
+        "/config/discord-role-bindings",
+        json={
+            "kind": "team",
+            "season_id": season,
+            "team_id": seeded["team_a_id"],
+            "discord_role": "team-a",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json() == {
+        "id": created.json()["id"],
+        "kind": "team",
+        "season_id": season,
+        "team_id": seeded["team_a_id"],
+        "discord_role": "team-a",
+    }
+
+    path = f"/config/discord-role-bindings/{created.json()['id']}"
+    updated = client.put(path, json={"discord_role": 12345}, headers=auth_headers)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["discord_role"] == "12345"
+    listed = client.get(
+        f"/config/discord-role-bindings?season_id={season}", headers=auth_headers
+    )
+    assert listed.json() == [updated.json()]
+
+    assert client.delete(path, headers=auth_headers).status_code == 204
+    assert client.delete(path, headers=auth_headers).json() == {
+        "error": f"Discord role binding not found by id: {created.json()['id']}"
+    }
+
+
+@pytest.mark.parametrize(
+    ("second", "error"),
+    [
+        (
+            {"kind": "team", "team": "a", "discord_role": "another"},
+            "That rule has a role already; change its role instead",
+        ),
+        (
+            {"kind": "team", "team": "b", "discord_role": "team-a"},
+            "Another rule of this season uses that role already",
+        ),
+        ({"kind": "team", "discord_role": "x"}, "A team rule needs the team"),
+    ],
+)
+def test_a_rule_the_season_cannot_hold_answers_400(
+    client: Client,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+    second: dict[str, Any],
+    error: str,
+) -> None:
+    _bind(RoleKind.team, "team-a", seeded["season_id"], seeded["team_a_id"])
+    team = second.pop("team", None)
+    body = {**second, "season_id": seeded["season_id"]}
+    if team:
+        body["team_id"] = seeded[f"team_{team}_id"]
+
+    resp = client.post("/config/discord-role-bindings", json=body, headers=auth_headers)
+
+    assert resp.status_code == 400, resp.text
+    assert error in resp.json()["error"]
+
+
+def test_a_rule_kind_that_is_gone_answers_422(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    """Captains get their team's role; there is no captain or champion rule."""
+    for kind in ("captain", "champion", "admin"):
+        resp = client.post(
+            "/config/discord-role-bindings",
+            json={"kind": kind, "season_id": seeded["season_id"], "discord_role": "x"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 422, resp.text
+
+
+def test_a_binding_to_a_role_above_the_bot_answers_400(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers: dict[str, str],
+    seeded: dict[str, Any],
+) -> None:
+    """The bot could never grant it, so the binding is refused at the write."""
+    _guild(monkeypatch, {})
+
+    resp = client.post(
+        "/config/discord-role-bindings",
+        json={
+            "kind": "gnl_participant",
+            "season_id": seeded["season_id"],
+            "discord_role": "above-the-bot",
+        },
+        headers=auth_headers,
+    )
+
+    assert resp.status_code == 400, resp.text
 
 
 def test_the_guild_roles_route_lists_the_guild_top_first(
@@ -373,7 +618,6 @@ def test_the_guild_roles_route_lists_the_guild_top_first(
             "position": 9,
             "members": 1,
             "manageable": False,
-            "hidden": False,
         },
         {
             "id": "bot-role",
@@ -382,7 +626,6 @@ def test_the_guild_roles_route_lists_the_guild_top_first(
             "position": 5,
             "members": 0,
             "manageable": False,
-            "hidden": False,
         },
         {
             "id": "team-a",
@@ -391,401 +634,17 @@ def test_the_guild_roles_route_lists_the_guild_top_first(
             "position": 2,
             "members": 2,
             "manageable": True,
-            "hidden": False,
         },
     ]
 
 
-def test_a_binding_to_a_role_above_the_bot_answers_400(
-    client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    auth_headers: dict[str, str],
-    seeded: dict[str, Any],
+def test_an_unknown_season_answers_404(
+    client: Client, monkeypatch: pytest.MonkeyPatch, auth_headers: dict[str, str]
 ) -> None:
-    """The bot could never grant it, so the binding is refused at the write."""
     _guild(monkeypatch, {})
-
-    resp = client.post(
-        "/config/discord-role-bindings",
-        json={"kind": "captain", "discord_role": "above-the-bot"},
-        headers=auth_headers,
-    )
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json() == {
-        "error": "The bot cannot manage that role: it sits above the bot in Discord"
-    }
-
-
-def test_an_unsynced_binding_is_left_to_the_guild(
-    monkeypatch: pytest.MonkeyPatch, seeded: dict[str, Any]
-) -> None:
-    """P1 earns the team role, but nobody asked the app to manage it."""
-    _bind(RoleKind.team, "team-a", synced=False, team_id=seeded["team_a_id"])
-    calls = _guild(monkeypatch, {"1": []})
-
-    assert discord_roles.report([seeded["player_ids"][0]]) == []
-    assert discord_roles.sync([seeded["player_ids"][0]]) == []
-    assert calls == [("GET", f"{MEMBERS}/1"), ("GET", f"{MEMBERS}/1")]
-
-
-def test_a_new_binding_starts_unsynced_until_an_admin_says_so(
-    client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    auth_headers: dict[str, str],
-    seeded: dict[str, Any],
-) -> None:
-    """The page creates the binding first and turns the sync on after."""
-    created = client.post(
-        "/config/discord-role-bindings",
-        json={"kind": "team", "team_id": seeded["team_a_id"], "discord_role": "team-a"},
-        headers=auth_headers,
-    )
-    assert created.status_code == 201, created.text
-    assert created.json()["synced"] is False
-
-    updated = client.put(
-        f"/config/discord-role-bindings/{created.json()['id']}",
-        json={"synced": True},
-        headers=auth_headers,
-    )
-    assert updated.status_code == 200, updated.text
-    assert updated.json()["synced"] is True
-
-    calls = _guild(monkeypatch, {"1": []})
-    assert [one.missing for one in discord_roles.sync([seeded["player_ids"][0]])] == [
-        ["team-a"]
-    ]
-    assert calls == [("GET", f"{MEMBERS}/1"), ("PUT", f"{MEMBERS}/1/roles/team-a")]
-
-
-def test_an_admin_binding_cannot_be_marked_synced(
-    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
-) -> None:
-    """The admin role stays hand-managed however the page asks."""
-    binding_id = _bind(RoleKind.admin, "admin-role", synced=False)
-
-    resp = client.put(
-        f"/config/discord-role-bindings/{binding_id}",
-        json={"synced": True},
-        headers=auth_headers,
-    )
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json() == {
-        "error": "Admin roles are hand-managed in Discord, not synced"
-    }
-
-
-def test_a_sync_of_named_roles_leaves_every_other_binding_alone(
-    monkeypatch: pytest.MonkeyPatch, seeded: dict[str, Any]
-) -> None:
-    """P1 earns the team role and holds the captain role; only the team role is asked for."""
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-    _bind(RoleKind.captain, "captain-role")
-    calls = _guild(monkeypatch, {"1": ["captain-role"]})
-
-    reports = discord_roles.sync([seeded["player_ids"][0]], ["team-a"])
-
-    assert [(one.missing, one.extra) for one in reports] == [(["team-a"], [])]
-    assert calls == [("GET", f"{MEMBERS}/1"), ("PUT", f"{MEMBERS}/1/roles/team-a")]
-
-
-def test_the_role_groups_route_counts_who_earns_each_group(
-    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
-) -> None:
-    """The seeded league: four players, one bettor, Alpha champion, no captain seat."""
-    resp = client.get("/config/discord-role-groups", headers=auth_headers)
-
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == [
-        {
-            "kind": "captain",
-            "scope": "current",
-            "season_id": None,
-            "team_id": None,
-            "label": "Captains",
-            "count": 0,
-        },
-        {
-            "kind": "gnl_participant",
-            "scope": "current",
-            "season_id": None,
-            "team_id": None,
-            "label": "Players",
-            "count": 4,
-        },
-        {
-            "kind": "fantasy",
-            "scope": "current",
-            "season_id": None,
-            "team_id": None,
-            "label": "Bettors",
-            "count": 1,
-        },
-        {
-            "kind": "champion",
-            "scope": "season",
-            "season_id": seeded["season_id"],
-            "team_id": None,
-            "label": "Champions",
-            "count": 2,
-        },
-        {
-            "kind": "team",
-            "scope": "current",
-            "season_id": None,
-            "team_id": seeded["team_a_id"],
-            "label": "Alpha",
-            "count": 2,
-        },
-        {
-            "kind": "team",
-            "scope": "current",
-            "season_id": None,
-            "team_id": seeded["team_b_id"],
-            "label": "Beta",
-            "count": 2,
-        },
-    ]
-
-
-def test_the_role_groups_route_counts_every_season_for_the_all_scope(
-    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
-) -> None:
-    """Season 2 adds a seat and a roster row, and the all scope counts both seasons."""
-    later_id = _later_season()
-    _captain(seeded["team_a_id"], later_id, seeded["player_ids"][2])
-    with Session() as session:
-        session.add(
-            DBUserTeamSeason(
-                user_id=seeded["player_ids"][0],
-                team_id=seeded["team_b_id"],
-                season_id=later_id,
-            )
-        )
-        session.commit()
-
-    resp = client.get(
-        f"/config/discord-role-groups?scope=all&season_id={seeded['season_id']}",
-        headers=auth_headers,
-    )
-
-    assert resp.status_code == 200, resp.text
-    assert [
-        (one["kind"], one["scope"], one["season_id"], one["label"], one["count"])
-        for one in resp.json()
-    ] == [
-        ("captain", "all", None, "Captains", 1),
-        ("gnl_participant", "all", None, "Players", 4),
-        ("fantasy", "all", None, "Bettors", 1),
-        ("champion", "season", seeded["season_id"], "Champions", 2),
-        ("team", "all", None, "Alpha", 3),
-        ("team", "all", None, "Beta", 3),
-    ]
-
-
-def test_without_a_bot_token_nothing_is_read_or_written(
-    client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    auth_headers: dict[str, str],
-    seeded: dict[str, Any],
-) -> None:
-    """The suite fails any call a test did not stand in for, so this proves it."""
-    monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
-    _bind(RoleKind.gnl_participant, "gnl")
-
-    assert discord_roles.sync([seeded["player_ids"][0]]) == []
-    resp = client.post("/config/discord-roles/sync", json={}, headers=auth_headers)
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == []
-    assert client.get("/config/discord-roles", headers=auth_headers).json() == []
-
-
-def test_a_binding_is_created_read_and_deleted(
-    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
-) -> None:
-    created = client.post(
-        "/config/discord-role-bindings",
-        json={"kind": "team", "team_id": seeded["team_a_id"], "discord_role": "team-a"},
-        headers=auth_headers,
-    )
-    assert created.status_code == 201, created.text
-    assert created.json() == {
-        "id": created.json()["id"],
-        "kind": "team",
-        "scope": "current",
-        "season_id": None,
-        "team_id": seeded["team_a_id"],
-        "discord_role": "team-a",
-        "synced": False,
-        "holders": 2,  # Alpha's roster, whether or not the binding is synced
-    }
-
-    updated = client.put(
-        f"/config/discord-role-bindings/{created.json()['id']}",
-        json={"discord_role": "team-alpha"},
-        headers=auth_headers,
-    )
-    assert updated.status_code == 200, updated.text
-    assert updated.json()["discord_role"] == "team-alpha"
-    assert client.get("/config/discord-role-bindings", headers=auth_headers).json() == [
-        updated.json()
-    ]
-
-    gone = client.delete(
-        f"/config/discord-role-bindings/{created.json()['id']}", headers=auth_headers
-    )
-    assert gone.status_code == 204
-    assert (
-        client.get("/config/discord-role-bindings", headers=auth_headers).json() == []
-    )
-
-
-def test_an_unknown_binding_answers_404(
-    client: Client, auth_headers: dict[str, str]
-) -> None:
-    resp = client.delete("/config/discord-role-bindings/404", headers=auth_headers)
+    resp = client.get("/config/discord-roles?season_id=404", headers=auth_headers)
     assert resp.status_code == 404
-    assert resp.json() == {"error": "Discord role binding not found by id: 404"}
-
-
-@pytest.mark.parametrize(
-    ("body", "error"),
-    [
-        (
-            {"kind": "admin", "discord_role": "a"},
-            "Admin roles are hand-managed in Discord, not synced",
-        ),
-        ({"kind": "team", "discord_role": "a"}, "A team binding needs the team"),
-        (
-            {"kind": "champion", "discord_role": "a"},
-            "A champion binding crowns one season",
-        ),
-        (
-            {
-                "kind": "champion",
-                "discord_role": "a",
-                "scope": "season",
-                "season_id": 1,
-                "team_id": 1,
-            },
-            "The champion team is derived from the standings",
-        ),
-        (
-            {"kind": "gnl_participant", "discord_role": "a", "scope": "season"},
-            "A season binding needs the season it follows",
-        ),
-    ],
-)
-def test_a_binding_nobody_could_earn_answers_400(
-    client: Client,
-    auth_headers: dict[str, str],
-    seeded: dict[str, Any],
-    body: dict[str, Any],
-    error: str,
-) -> None:
-    resp = client.post("/config/discord-role-bindings", json=body, headers=auth_headers)
-    assert resp.status_code == 400, resp.text
-    assert error in resp.json()["error"]
-
-
-def test_the_binding_list_names_the_derived_champion(
-    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
-) -> None:
-    """The winner is not stored, but the list carries it for the page."""
-    _bind(
-        RoleKind.champion,
-        "champion",
-        scope=RoleScope.season,
-        season_id=seeded["season_id"],
-    )
-
-    rows = client.get("/config/discord-role-bindings", headers=auth_headers).json()
-    assert [(row["kind"], row["team_id"]) for row in rows] == [
-        ("champion", seeded["team_a_id"])
-    ]
-
-
-def test_a_hidden_role_is_flagged_and_shown_again_when_unhidden(
-    client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    auth_headers: dict[str, str],
-) -> None:
-    """The page still lists a hidden role; only its flag says the app leaves it alone."""
-    _guild(monkeypatch, {})
-
-    hidden = client.post(
-        "/config/discord-hidden-roles",
-        json={"discord_role": "above-the-bot"},
-        headers=auth_headers,
-    )
-    assert hidden.status_code == 201, hidden.text
-    assert hidden.json() == {"discord_role": "above-the-bot"}
-    # Hiding it twice is the same one row
-    assert (
-        client.post(
-            "/config/discord-hidden-roles",
-            json={"discord_role": "above-the-bot"},
-            headers=auth_headers,
-        ).status_code
-        == 201
-    )
-
-    roles = client.get("/config/discord-guild-roles", headers=auth_headers).json()
-    assert [(role["id"], role["hidden"]) for role in roles] == [
-        ("above-the-bot", True),
-        ("bot-role", False),
-        ("team-a", False),
-    ]
-
-    gone = client.delete(
-        "/config/discord-hidden-roles/above-the-bot", headers=auth_headers
-    )
-    assert gone.status_code == 204
-    repeat = client.delete(
-        "/config/discord-hidden-roles/above-the-bot", headers=auth_headers
-    )
-    assert repeat.status_code == 404
-    assert repeat.json() == {"error": "Discord role is not hidden: above-the-bot"}
-
-
-def test_hiding_a_bound_role_answers_400(
-    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
-) -> None:
-    _bind(RoleKind.team, "team-a", team_id=seeded["team_a_id"])
-
-    resp = client.post(
-        "/config/discord-hidden-roles",
-        json={"discord_role": "team-a"},
-        headers=auth_headers,
-    )
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json() == {"error": "Unbind the role before hiding it"}
-
-
-def test_binding_a_hidden_role_answers_400(
-    client: Client,
-    monkeypatch: pytest.MonkeyPatch,
-    auth_headers: dict[str, str],
-    seeded: dict[str, Any],
-) -> None:
-    _guild(monkeypatch, {})
-    client.post(
-        "/config/discord-hidden-roles",
-        json={"discord_role": "team-a"},
-        headers=auth_headers,
-    )
-
-    resp = client.post(
-        "/config/discord-role-bindings",
-        json={"kind": "team", "team_id": seeded["team_a_id"], "discord_role": "team-a"},
-        headers=auth_headers,
-    )
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json() == {"error": "Unhide the role before binding it"}
+    assert resp.json() == {"error": "Season not found by id: 404"}
 
 
 def test_app_emojis_read_once_and_upload_skips_what_exists(

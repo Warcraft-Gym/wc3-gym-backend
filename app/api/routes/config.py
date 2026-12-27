@@ -10,13 +10,11 @@ from app.models.discord_role_binding import (
     DiscordRoleBindingCreate,
     DiscordRoleBindingPublic,
     DiscordRoleBindingUpdate,
-    DiscordRoleHiddenWrite,
-    DiscordRoleReport,
-    DiscordRoleSyncWrite,
     GuildRole,
-    RoleGroup,
+    RoleSyncResult,
+    SeasonRoles,
+    SeasonRoleSyncWrite,
 )
-from app.models.enums import RoleScope
 from app.models.settings import (
     GeneratedNightbotToken,
     Message,
@@ -29,7 +27,7 @@ from app.models.settings import (
     SettingWrite,
     W3CConfig,
 )
-from app.services import admins, discord_roles
+from app.services import admins, discord, discord_roles
 from app.services.w3c import W3CService
 
 logger = logging.getLogger(__name__)
@@ -156,9 +154,9 @@ def delete_admin(discord_id: str, by: RequireAdmin) -> None:
 
 
 @router.get("/config/discord-role-bindings", dependencies=[Depends(require_admin)])
-def get_discord_role_bindings() -> list[DiscordRoleBindingPublic]:
-    """Every Discord role the app owns, and what earns it."""
-    return discord_roles.bindings()
+def get_discord_role_bindings(season_id: int) -> list[DiscordRoleBindingPublic]:
+    """The rules of one season that name a Discord role."""
+    return discord_roles.bindings(season_id)
 
 
 @router.post(
@@ -169,7 +167,7 @@ def get_discord_role_bindings() -> list[DiscordRoleBindingPublic]:
 def add_discord_role_binding(
     data: DiscordRoleBindingCreate,
 ) -> DiscordRoleBindingPublic:
-    """Bind a Discord role to a captain seat, a team, a fantasy team or a season."""
+    """Give a rule of a season its Discord role: the season role, a team's or the fantasy role."""
     return discord_roles.add_binding(data)
 
 
@@ -180,7 +178,7 @@ def add_discord_role_binding(
 def update_discord_role_binding(
     binding_id: int, data: DiscordRoleBindingUpdate
 ) -> DiscordRoleBindingPublic:
-    """Update one binding."""
+    """Change the Discord role a rule names."""
     return discord_roles.update_binding(binding_id, data)
 
 
@@ -190,55 +188,24 @@ def update_discord_role_binding(
     dependencies=[Depends(require_admin)],
 )
 def delete_discord_role_binding(binding_id: int) -> None:
-    """Unbind a role. The guild keeps it; sync stops touching it."""
+    """Take a rule's role away. The guild keeps the role; sync stops touching it."""
     discord_roles.delete_binding(binding_id)
-
-
-@router.post(
-    "/config/discord-hidden-roles",
-    status_code=201,
-    dependencies=[Depends(require_admin)],
-)
-def hide_discord_role(data: DiscordRoleHiddenWrite) -> DiscordRoleHiddenWrite:
-    """Hide a guild role the app must never touch. Every admin sees it hidden."""
-    return discord_roles.hide_role(data.discord_role)
-
-
-@router.delete(
-    "/config/discord-hidden-roles/{discord_role}",
-    status_code=204,
-    dependencies=[Depends(require_admin)],
-)
-def unhide_discord_role(discord_role: str) -> None:
-    """Show the role again, so a binding can name it."""
-    discord_roles.unhide_role(discord_role)
-
-
-@router.get("/config/discord-roles", dependencies=[Depends(require_admin)])
-def get_discord_role_report() -> list[DiscordRoleReport]:
-    """Every account whose guild roles differ from what the database says."""
-    return discord_roles.report()
 
 
 @router.get("/config/discord-guild-roles", dependencies=[Depends(require_admin)])
 def get_discord_guild_roles() -> list[GuildRole]:
-    """Every guild role the page lists, highest in the Discord list first."""
-    return discord_roles.guild_roles()
+    """Every guild role the role picker lists, highest in the Discord list first."""
+    return discord.guild_roles()
 
 
-@router.get("/config/discord-role-groups", dependencies=[Depends(require_admin)])
-def get_discord_role_groups(
-    season_id: int | None = None, scope: RoleScope = RoleScope.current
-) -> list[RoleGroup]:
-    """Every group of accounts a binding of that scope can name, and how many earn it now."""
-    return discord_roles.role_groups(season_id, scope)
+@router.get("/config/discord-roles", dependencies=[Depends(require_admin)])
+def get_discord_season_roles(season_id: int) -> SeasonRoles:
+    """Every rule the season can have, and whom a sync of each would give the
+    role, take it from, or not reach."""
+    return discord_roles.season_view(season_id)
 
 
 @router.post("/config/discord-roles/sync", dependencies=[Depends(require_admin)])
-def sync_discord_roles(
-    data: DiscordRoleSyncWrite | None = None,
-) -> list[DiscordRoleReport]:
-    """Apply the difference. Without user_ids, every account the report flags."""
-    return discord_roles.sync(
-        data.user_ids if data else None, data.role_ids if data else None
-    )
+def sync_discord_roles(data: SeasonRoleSyncWrite) -> RoleSyncResult:
+    """Apply the season's rules, those named or every one that has a role."""
+    return discord_roles.sync(data.season_id, data.binding_ids)

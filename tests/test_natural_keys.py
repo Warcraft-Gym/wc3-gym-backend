@@ -68,9 +68,15 @@ REPEATS: dict[str, Rows] = {
         Season(name="Season 9", series_per_round=2),
         Season(name="season 9", series_per_round=2),
     ],
-    "discord_role_binding.discord_role": lambda _: [
-        DiscordRoleBinding(kind=RoleKind.captain, discord_role="7788"),
-        DiscordRoleBinding(kind=RoleKind.fantasy, discord_role="7788"),
+    "discord_role_binding.season_role": lambda seeded: [
+        DiscordRoleBinding(
+            kind=RoleKind.gnl_participant,
+            season_id=seeded["season_id"],
+            discord_role="7788",
+        ),
+        DiscordRoleBinding(
+            kind=RoleKind.fantasy, season_id=seeded["season_id"], discord_role="7788"
+        ),
     ],
     "maps.shortname": lambda _: [
         Map(name="Echo Isles", shortname="EI"),

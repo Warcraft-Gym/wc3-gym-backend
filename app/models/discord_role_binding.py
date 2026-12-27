@@ -1,17 +1,10 @@
-"""Which Discord role a fact in the database earns.
+"""Which Discord role a rule of a season earns.
 
-The app owns every bound role: app.services.discord_roles derives who earns
-which one and pushes the difference to the guild. A role no binding names is
-nobody's business but the guild's, and sync never touches it — nor any admin
-binding, whose role stays hand-managed in the guild.
-
-A binding is synced only when its synced flag is set. Its scope says which
-seasons it reads: the current one, the season it names, or every season. A
-champion binding is scoped to one season, and the roster of the team that
-tops its standings earns it.
-
-A hidden role is one an admin marked as none of the app's business, so it
-can never be bound.
+Each season holds its own rules: its season role (every player on a team of
+the season, captains included), a role per team (that team's roster and
+captains) and its fantasy role (every fantasy team owner of the season).
+app.services.discord_roles derives who earns each one and pushes the
+difference to the guild. A role no rule of the season names is left alone.
 """
 
 from typing import Annotated
@@ -20,29 +13,30 @@ from sqlalchemy import Index
 from sqlmodel import Field, SQLModel
 
 from app.models.base import DBModel
-from app.models.enums import RoleKind, RoleScope
+from app.models.enums import RoleKind
 from app.models.types import NumToStr
 
 
 class DiscordRoleBindingBase(SQLModel):
     kind: RoleKind
-    scope: RoleScope = Field(default=RoleScope.current)
-    # Read only by a binding scoped to a season
-    season_id: int | None = Field(
-        default=None, index=True, foreign_key="event.id", ondelete="CASCADE"
-    )
+    season_id: int = Field(index=True, foreign_key="event.id", ondelete="CASCADE")
+    # Set on a team rule only
     team_id: int | None = Field(
         default=None, index=True, foreign_key="teams.id", ondelete="CASCADE"
     )
     discord_role: str = Field(max_length=50)
-    synced: bool = Field(default=False)
 
 
 class DiscordRoleBinding(DiscordRoleBindingBase, DBModel, table=True):
     __tablename__ = "discord_role_binding"
-    # One role belongs to one binding, the way a club was its team role
+    # Within a season one role belongs to one rule
     __table_args__ = (
-        Index("uq_discord_role_binding_discord_role", "discord_role", unique=True),
+        Index(
+            "uq_discord_role_binding_season_id_discord_role",
+            "season_id",
+            "discord_role",
+            unique=True,
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -54,39 +48,17 @@ class DiscordRoleBindingCreate(DiscordRoleBindingBase):
 
 
 class DiscordRoleBindingUpdate(SQLModel):
-    kind: RoleKind | None = None
-    scope: RoleScope | None = None
-    season_id: int | None = None
-    team_id: int | None = None
-    discord_role: Annotated[str | None, NumToStr] = None
-    synced: bool | None = None
+    """A rule keeps its season, kind and team; only its role changes."""
+
+    discord_role: Annotated[str, NumToStr] = Field(max_length=50)
 
 
 class DiscordRoleBindingPublic(DiscordRoleBindingBase):
     id: int
-    holders: int = 0  # accounts with a Discord id that earn the role now
-
-
-class DiscordRoleHiddenWrite(SQLModel):
-    """A guild role an admin hid, which the app must never bind or sync."""
-
-    # The role page sends the id as a number, and a role id is a snowflake
-    discord_role: Annotated[str, NumToStr] = Field(max_length=50, primary_key=True)
-
-
-class DiscordRoleHidden(DiscordRoleHiddenWrite, DBModel, table=True):
-    __tablename__ = "discord_role_hidden"
-
-
-class DiscordRoleSyncWrite(SQLModel):
-    """Whom to sync. Without user_ids every flagged account, without role_ids every bound role."""
-
-    user_ids: list[int] | None = None
-    role_ids: list[str] | None = None
 
 
 class GuildRole(SQLModel):
-    """One role of the guild, as the Discord role page lists it."""
+    """One role of the guild, as the role picker lists it."""
 
     id: str
     name: str
@@ -94,27 +66,65 @@ class GuildRole(SQLModel):
     position: int
     members: int
     manageable: bool
-    # Set by discord_roles.guild_roles from the roles an admin hid
-    hidden: bool = False
 
 
-class RoleGroup(SQLModel):
-    """One group of accounts a binding can name, and how many earn it now."""
+class RoleAccount(SQLModel):
+    """One person in a rule's preview."""
+
+    # None for a guild member the app has no account for
+    user_id: int | None = None
+    discord_id: str = ""
+    name: str
+    # Set on a skipped person: no_discord (no Discord account linked) or not_in_server
+    reason: str | None = None
+
+
+class SeasonRule(SQLModel):
+    """One rule a season can have, bound to a role or not, and what a sync of
+    it would change now."""
 
     kind: RoleKind
-    scope: RoleScope = RoleScope.current
-    season_id: int | None = None
     team_id: int | None = None
     label: str
-    # Filled by discord_roles.role_groups once the earning rules have run
-    count: int = 0
+    binding_id: int | None = None
+    discord_role: str | None = None
+    # Earns the role and lacks it; for a rule with no role, everyone who would get it
+    add: list[RoleAccount] = []
+    # Holds the role and does not earn it
+    remove: list[RoleAccount] = []
+    # Earns the role and cannot be reached in the guild
+    skipped: list[RoleAccount] = []
+    # Earns the role and holds it already
+    unchanged: int = 0
 
 
-class DiscordRoleReport(SQLModel):
-    """One account's diff: bound roles it earns and lacks, and holds and does not."""
+class SeasonRoles(SQLModel):
+    """Every rule of one season, and the season automatic sync follows."""
 
-    user_id: int
+    season_id: int
+    auto_season_id: int | None = None
+    # False without a bot token: the lists then show only who earns each role
+    connected: bool
+    rules: list[SeasonRule]
+
+
+class SeasonRoleSyncWrite(SQLModel):
+    """The season to sync; without binding_ids every rule of it that has a role."""
+
+    season_id: int
+    binding_ids: list[int] | None = None
+
+
+class RoleChange(SQLModel):
+    """One role write the sync made, or that Discord refused."""
+
+    user_id: int | None = None
     discord_id: str
     name: str
-    missing: list[str] = []
-    extra: list[str] = []
+    discord_role: str
+    grant: bool
+
+
+class RoleSyncResult(SQLModel):
+    applied: int = 0
+    refused: list[RoleChange] = []

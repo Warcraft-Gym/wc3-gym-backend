@@ -175,7 +175,7 @@ class TeamService:
                 except IntegrityError:
                     logger.debug(f"User {user_id} is already in team {team_id}")
 
-        discord_roles.sync(player_ids)
+        discord_roles.sync_accounts(player_ids)
         return self.get_with_nested_users_by_season(team_id, season_id)
 
     def remove_players(
@@ -197,7 +197,7 @@ class TeamService:
                     )
                 session.delete(user_team)
 
-        discord_roles.sync(player_ids)
+        discord_roles.sync_accounts(player_ids)
         return self.get_with_nested_users_by_season(team_id, season_id)
 
     def set_captains(
@@ -237,13 +237,13 @@ class TeamService:
                     )
                 )
 
-        # Discord mirrors the database, and the chip says what the guild lacks
-        discord_roles.sync(before | after)
+        # Discord follows the season automatic sync names, and the chip says what it refused
+        result = discord_roles.sync_accounts(before | after)
         public = self.get_with_nested_users_by_season(team_id, season_id)
         public.discord_role_missing = [
-            account.discord_id
-            for account in discord_roles.report(after)
-            if account.missing
+            change.discord_id
+            for change in result.refused
+            if change.grant and change.user_id in after
         ]
         return public
 

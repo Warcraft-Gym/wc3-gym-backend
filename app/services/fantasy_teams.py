@@ -165,7 +165,7 @@ class FantasyTeamService:
             team_id = ident(FantasyTeam.add(session, fantasy_team.model_dump()))
 
         # A captain earns the fantasy role, so the guild hears about the team
-        discord_roles.sync([fantasy_team.captain_id])
+        discord_roles.sync_accounts([fantasy_team.captain_id])
         return self.get(team_id)
 
     def update(
@@ -218,7 +218,7 @@ class FantasyTeamService:
 
         if created:
             # A captain earns the fantasy role, so the guild hears about the team
-            discord_roles.sync([fantasy_team.captain_id])
+            discord_roles.sync_accounts([fantasy_team.captain_id])
         return self.get(team_id)
 
     def delete(self, fantasy_team_id: int) -> None:
