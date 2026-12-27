@@ -232,7 +232,7 @@ def season_view(season_id: int) -> SeasonRoles:
                         account.model_copy(update={"reason": "not_in_server"})
                     )
                 elif role is not None and role in held.get(user.discordId, set()):
-                    rule.unchanged += 1
+                    rule.keep.append(account)
                 else:
                     rule.add.append(account)
             if role is not None:

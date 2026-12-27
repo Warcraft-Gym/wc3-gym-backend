@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+* **Update**: `GET /config/discord-roles?season_id=` names who holds each rule's role already in `keep`, in place of a count, so the roles page lists everyone a rule concerns. [Discord integration](concepts/discord-integration.md).
 * **Update**: [Discord role rules are per season](decisions/app-managed-roles.md). `discord_role_binding` holds a season's rules, a season role, one per team and a fantasy role, with `season_id` required; `scope`, `synced` and the captain, champion and admin kinds are gone, and the migration moves each binding into its season. A captain earns the team and season roles, a signup earns none. [discord_role_binding](data/tables/discord_role_binding.md).
 * **Update**: `GET /config/discord-roles` takes `season_id` and previews each rule of that season, `POST /config/discord-roles/sync` takes `season_id` and `binding_ids`, and the `discord_role_sync_season` setting turns automatic sync on for one season. [Discord integration](concepts/discord-integration.md), [settings](concepts/settings-and-current-season.md).
 * **Remove**: `GET /config/discord-role-groups`, the hidden-role routes and the `discord_role_hidden` table.
