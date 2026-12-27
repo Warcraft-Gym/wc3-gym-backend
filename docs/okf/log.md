@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+* **Update**: [Discord role rules are per season](decisions/app-managed-roles.md). `discord_role_binding` holds a season's rules, a season role, one per team and a fantasy role, with `season_id` required; `scope`, `synced` and the captain, champion and admin kinds are gone, and the migration moves each binding into its season. A captain earns the team and season roles, a signup earns none. [discord_role_binding](data/tables/discord_role_binding.md).
+* **Update**: `GET /config/discord-roles` takes `season_id` and previews each rule of that season, `POST /config/discord-roles/sync` takes `season_id` and `binding_ids`, and the `discord_role_sync_season` setting turns automatic sync on for one season. [Discord integration](concepts/discord-integration.md), [settings](concepts/settings-and-current-season.md).
+* **Remove**: `GET /config/discord-role-groups`, the hidden-role routes and the `discord_role_hidden` table.
 * **Add**: `/announcematch weeknum team1name team2name` posts a week's GNL match in the channel with the text the earlier bot used, its rules and schedule links on the GNL website; an admin or a captain of the current season runs it, and a second run edits the post (`discord_post` kind `announcematch`). [Discord integration](concepts/discord-integration.md).
 
 ## 2026-12-18

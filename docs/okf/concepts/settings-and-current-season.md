@@ -4,7 +4,7 @@ title: Settings and the current season
 description: A key-value table holds the few runtime values an admin edits, including the two season pointers, and a missing row falls back to the newest season.
 resource: ../../../app/services/settings.py
 tags: [api]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-22T11:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-27T15:00:00Z }
 sources:
   - id: settings
     resource: ../../../app/services/settings.py
@@ -21,7 +21,8 @@ sources:
 
 | Key | Read by | When missing |
 |---|---|---|
-| `current_gnl_season` | the captain check, the role sync, the public signup form, the player history, the Discord bot | the newest season |
+| `current_gnl_season` | the captain check, the public signup form, the player history, the Discord bot | the newest season |
+| `discord_role_sync_season` | the automatic Discord role sync, which follows that season's rules | automatic sync is off |
 | `current_w3c_season` | the live MMR window, that season and the one before it, and the ladder sync | the ratings read the newest season stored in `w3cstats`; the ladder sync reads the newest season from the API |
 | `w3c_url` | the W3Champions client; wins over the `W3C_URL` variable | the variable, then the default |
 | `KOTH_NIGHTBOT_TOKEN` | the Twitch chat signup | the signup answers 401 |
@@ -34,7 +35,7 @@ Before adding a key for the bot, read `GET /config/settings` and reuse a row wit
 # What is not a setting
 
 - Site admins are rows of `admin_grant`, edited under Config > Access, with `ADMIN_DISCORD_IDS` as the bootstrap.
-- Discord role bindings are rows of `discord_role_binding`.
+- Each season's Discord role rules are rows of `discord_role_binding`.
 - `signups_open`, `scheduling_enabled` and `checkin_enabled` are columns on the season, one switch per event.
 - The season's phase is derived and never stored.
 

@@ -127,7 +127,7 @@ def export_season(
     teams_sheet = workbook.create_sheet(title="Teams")
     teams_sheet.append(["ID", "Name", "Long Name", "Discord Role", "Icon URL"])
     season_teams = team_service.get_teams_season(season_id)
-    bound = discord_roles.team_roles()
+    bound = discord_roles.team_roles(season_id)
     for team in season_teams:
         teams_sheet.append(
             [

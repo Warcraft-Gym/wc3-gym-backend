@@ -50,7 +50,10 @@ def test_a_captain_announces_the_match_with_the_old_text_and_the_new_links(
     with Session.begin() as session:
         session.add(
             DiscordRoleBinding(
-                kind=RoleKind.team, team_id=seeded["team_a_id"], discord_role="role-a"
+                kind=RoleKind.team,
+                season_id=seeded["season_id"],
+                team_id=seeded["team_a_id"],
+                discord_role="role-a",
             )
         )
         week = session.scalars(

@@ -26,7 +26,7 @@ from app.models.discord_role_binding import (
     DiscordRoleBinding,
     DiscordRoleBindingCreate,
 )
-from app.models.enums import Race, RoleKind, RoleScope
+from app.models.enums import Race, RoleKind
 from app.models.fantasy_bet import FantasyBet, FantasyBetCreate
 from app.models.fantasy_team import FantasyTeam, FantasyTeamCreate
 from app.models.map import Map, MapCreate
@@ -360,14 +360,19 @@ def _maps(session: OrmSession, sheets: Sheets, season: Season) -> dict[int, int]
     }
 
 
-def _bind_team_role(session: OrmSession, team_id: int, role: Any) -> None:  # noqa: ANN401  # a cell holds text or a number
-    """The Discord Role cell of a team binds that role to the team."""
-    # Teams and their rosters are all-time, so the binding reads every season
+def _bind_team_role(
+    session: OrmSession,
+    season_id: int,
+    team_id: int,
+    role: Any,  # noqa: ANN401  # a cell holds text or a number
+) -> None:
+    """The Discord Role cell of a team gives the team's rule of the season that role."""
     value = DiscordRoleBindingCreate(
-        kind=RoleKind.team, scope=RoleScope.all, team_id=team_id, discord_role=role
+        kind=RoleKind.team, season_id=season_id, team_id=team_id, discord_role=role
     )
     binding = session.scalars(
         select(DiscordRoleBinding).where(
+            col(DiscordRoleBinding.season_id) == season_id,
             col(DiscordRoleBinding.kind) == RoleKind.team,
             col(DiscordRoleBinding.team_id) == team_id,
         )
@@ -421,7 +426,7 @@ def _teams(session: OrmSession, sheets: Sheets, season: Season) -> dict[int, int
     session.flush()
 
     for team, role in roles:
-        _bind_team_role(session, ident(team), role)
+        _bind_team_role(session, ident(season), ident(team), role)
     session.flush()
 
     team_ids = {ident(team) for team in old_ids.values()}

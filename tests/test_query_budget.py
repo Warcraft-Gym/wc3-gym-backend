@@ -2075,3 +2075,24 @@ def test_a_withdrawal_of_an_own_signup_pins_its_statements(
 
     assert response.status_code == 204, response.text
     assert tally[0] <= 21
+
+
+def test_the_discord_season_roles_read_costs_a_handful_of_statements(
+    client: Client,
+    league: dict[str, Any],
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The season, its rules, who earns them and their accounts, and the
+    automatic setting: never a read per rule or per account."""
+    from app.services import discord
+
+    monkeypatch.setattr(discord, "connected", lambda: False)
+    with count_statements() as tally:
+        response = client.get(
+            f"/config/discord-roles?season_id={league['season_id']}",
+            headers=auth_headers,
+        )
+    assert response.status_code == 200, response.text
+    assert tally[0] <= 11
+    assert int(response.headers["X-DB-Rows"]) <= 18 + ROWS_MARGIN

@@ -427,14 +427,26 @@ def _login() -> dict[str, Any]:
     return require_login(request, credentials)
 
 
-def _bind_captain_role(client: Client, headers: dict[str, str]) -> None:
-    """Bind role-1 to the captain seat and sync it, the way the config page does."""
+def _bind_team_role(client: Client, headers: dict[str, str], team_id: int) -> None:
+    """Give the team's rule of season 1 role-1 and turn automatic sync on for
+    the season, the way the roles page does."""
     resp = client.post(
         "/config/discord-role-bindings",
-        json={"kind": "captain", "discord_role": "role-1", "synced": True},
+        json={
+            "kind": "team",
+            "season_id": 1,
+            "team_id": team_id,
+            "discord_role": "role-1",
+        },
         headers=headers,
     )
     assert resp.status_code == 201, resp.json()
+    resp = client.put(
+        "/config/settings/discord_role_sync_season",
+        json={"value": "1"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.json()
 
 
 def _set_captains(
@@ -526,35 +538,37 @@ def test_saving_captains_writes_the_guild_role(
     seeded: dict[str, Any],
     auth_headers: dict[str, str],
 ) -> None:
-    """The new captain is granted the bound role, the old one loses it."""
-    _bind_captain_role(client, auth_headers)
+    """A captain earns the team's role like a player: the new captain is
+    granted it, the old one, on no roster of the team, loses it."""
+    _bind_team_role(client, auth_headers, seeded["team_a_id"])
     monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
-    _set_captains(client, auth_headers, seeded["team_a_id"], [seeded["player_ids"][0]])
+    _set_captains(client, auth_headers, seeded["team_a_id"], [seeded["player_ids"][2]])
 
     calls: list[tuple[str, str]] = []
     members = f"{discord.API_URL}/guilds/{GUILD_ID}/members"
 
     def request(method: str, url: str, **kwargs: object) -> FakeResponse:
         calls.append((method, url))
+        # Discord refuses the grant, so the page can show the chip
+        if method == "PUT":
+            return FakeResponse(403, {})
         # Only the captain of yesterday holds the role in the guild
-        return FakeResponse(200, {"roles": ["role-1"] if url == f"{members}/1" else []})
+        return FakeResponse(200, {"roles": ["role-1"] if url == f"{members}/3" else []})
 
     monkeypatch.setenv("DISCORD_BOT_TOKEN", "a-bot-token")
     monkeypatch.setenv("DISCORD_GUILD_ID", GUILD_ID)
     monkeypatch.setattr(discord._session, "request", request)
     team = _set_captains(
-        client, auth_headers, seeded["team_a_id"], [seeded["player_ids"][1]]
+        client, auth_headers, seeded["team_a_id"], [seeded["player_ids"][3]]
     )
 
     assert calls == [
-        ("GET", f"{members}/1"),
-        ("GET", f"{members}/2"),
-        ("DELETE", f"{members}/1/roles/role-1"),
-        ("PUT", f"{members}/2/roles/role-1"),
-        ("GET", f"{members}/2"),
+        ("GET", f"{members}/3"),
+        ("GET", f"{members}/4"),
+        ("DELETE", f"{members}/3/roles/role-1"),
+        ("PUT", f"{members}/4/roles/role-1"),
     ]
-    # The guild answered without the role, so the page can show the chip
-    assert team["discord_role_missing"] == ["2"]
+    assert team["discord_role_missing"] == ["4"]
 
 
 def test_saving_captains_without_a_bot_token_calls_nothing(

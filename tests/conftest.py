@@ -205,11 +205,12 @@ def map_source_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def discord_caches() -> None:
-    """Every test starts with no remembered guild role and no remembered emojis."""
+    """Every test starts with no remembered guild role, member list or emojis."""
     from app.services import discord
 
     discord._roles.clear()
     discord._emojis.clear()
+    discord._member_list = None
 
 
 @pytest.fixture

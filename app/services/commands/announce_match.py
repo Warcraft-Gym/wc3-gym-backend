@@ -91,7 +91,7 @@ def card(match_id: int) -> dict[str, Any]:
         if window is not None and window.start_date and window.end_date
         else "this week"
     )
-    roles = discord_roles.team_roles()
+    roles = discord_roles.team_roles(season.id)
     lines = [
         (
             f"**Match ID: {match.id}** - **{match.team1.name if match.team1 else '?'}"

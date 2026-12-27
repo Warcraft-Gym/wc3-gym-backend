@@ -1,55 +1,65 @@
-"""The Discord roles the database says an account earns, and the sync to the guild.
+"""The Discord roles a season's rules earn, and the sync to the guild.
 
-The database is the source: a captain seat, a roster row, a signup, a fantasy
-team or a season's standings earns the role a discord_role_binding names. Sync
-grants what is missing and takes back only bound roles the account no longer
-earns; a role no binding names is left alone, and so is a binding no admin
-marked synced and every admin binding — those roles are hand-managed in the
-guild. Every write that changes an expectation calls sync after its
-transaction commits.
+Each season holds its own rules (app.models.discord_role_binding): its season
+role, a role per team and its fantasy role. The season view lists every rule
+the season can have, bound or not, with whom a sync gives the role, whom it
+takes it from and whom it cannot reach; a sync applies that for the rules
+named. A sync touches only the roles the season's rules name.
 
-With no DISCORD_BOT_TOKEN the guild answers nothing, so every function here is
-a no-op that returns empty results.
+One season at most, the one the discord_role_sync_season setting names, also
+follows every roster, captain seat and fantasy team as it changes: each write
+calls sync_accounts after its transaction commits.
+
+With no DISCORD_BOT_TOKEN the guild answers nothing: the view shows who earns
+each role, and nothing is written.
 """
 
 import logging
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 from sqlmodel import col
 
 from app.core.db import Session
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import ApiError, BadRequestError, NotFoundError
 from app.models.base import ident
 from app.models.discord_role_binding import (
     DiscordRoleBinding,
-    DiscordRoleBindingBase,
     DiscordRoleBindingCreate,
     DiscordRoleBindingPublic,
     DiscordRoleBindingUpdate,
-    DiscordRoleHidden,
-    DiscordRoleHiddenWrite,
-    DiscordRoleReport,
-    GuildRole,
-    RoleGroup,
+    RoleAccount,
+    RoleChange,
+    RoleSyncResult,
+    SeasonRoles,
+    SeasonRule,
 )
-from app.models.enums import EventKind, RoleKind, RoleScope
+from app.models.enums import EventKind, RoleKind
 from app.models.fantasy_team import FantasyTeam
-from app.models.relationships import DBTeamSeasonCaptain, DBUserSeasonSignup
+from app.models.relationships import DBTeamSeasonCaptain
 from app.models.season import Season
 from app.models.settings import Settings
 from app.models.team import Team
+from app.models.team_season import DBTeamSeason
 from app.models.user import User
 from app.models.user_team_season import DBUserTeamSeason
-from app.services import derived, discord
+from app.services import discord
 
 logger = logging.getLogger(__name__)
 
+# The setting that names the season automatic sync follows; unset, none does
+AUTO_SEASON = "discord_role_sync_season"
+
+# A rule is its kind and, for a team rule, its team
+RuleKey = tuple[RoleKind, int | None]
+
 
 def _current_season(session: OrmSession) -> int | None:
-    """The season the roles follow, as the admin pages resolve it."""
+    """The current GNL season, as the admin pages resolve it."""
     value = session.scalar(
         select(col(Settings.value)).where(col(Settings.key) == "current_gnl_season")
     )
@@ -61,348 +71,285 @@ def _current_season(session: OrmSession) -> int | None:
 
 
 def current_season() -> int | None:
-    """The season the roles follow, read in a session of its own."""
+    """The current GNL season, read in a session of its own."""
     with Session.begin() as session:
         return _current_season(session)
 
 
-def _synced_bindings(session: OrmSession) -> Sequence[DiscordRoleBinding]:
-    """The bindings the sync acts on: those marked synced, never the admin kind."""
-    return session.scalars(
-        select(DiscordRoleBinding).where(
-            col(DiscordRoleBinding.synced).is_(True),
-            col(DiscordRoleBinding.kind) != RoleKind.admin,
+def _auto_season(session: OrmSession) -> int | None:
+    """The season automatic sync follows, or None while it is off."""
+    value = session.scalar(
+        select(col(Settings.value)).where(col(Settings.key) == AUTO_SEASON)
+    )
+    return int(value) if value and value.isdigit() else None
+
+
+def _key(binding: DiscordRoleBinding | DiscordRoleBindingCreate) -> RuleKey:
+    return binding.kind, binding.team_id
+
+
+def _earners(session: OrmSession, season_id: int) -> dict[RuleKey, set[int]]:
+    """Who earns each rule of the season, by user id, in three queries.
+
+    A roster row or a captain seat earns the season role and that team's
+    role; a fantasy team earns the fantasy role.
+    """
+    earned: dict[RuleKey, set[int]] = defaultdict(set)
+    rosters = select(
+        col(DBUserTeamSeason.user_id), col(DBUserTeamSeason.team_id)
+    ).where(col(DBUserTeamSeason.season_id) == season_id)
+    seats = select(
+        col(DBTeamSeasonCaptain.user_id), col(DBTeamSeasonCaptain.team_id)
+    ).where(col(DBTeamSeasonCaptain.season_id) == season_id)
+    for user_id, team_id in [*session.execute(rosters), *session.execute(seats)]:
+        earned[(RoleKind.gnl_participant, None)].add(user_id)
+        earned[(RoleKind.team, team_id)].add(user_id)
+    for captain_id in session.scalars(
+        select(col(FantasyTeam.captain_id)).where(
+            col(FantasyTeam.season_id) == season_id
         )
+    ):
+        if captain_id is not None:
+            earned[(RoleKind.fantasy, None)].add(captain_id)
+    return earned
+
+
+def _bindings(session: OrmSession, season_id: int) -> Sequence[DiscordRoleBinding]:
+    return session.scalars(
+        select(DiscordRoleBinding)
+        .where(col(DiscordRoleBinding.season_id) == season_id)
+        .order_by(col(DiscordRoleBinding.id))
     ).all()
 
 
-def _earned_in(seasons: set[int], season: int | None) -> bool:
-    """Whether one of those records falls in the season, or in any when the scope is all."""
-    return bool(seasons) if season is None else season in seasons
-
-
-def expected_roles_of(
-    users: Sequence[User],
-    session: OrmSession,
-    bindings: Sequence[DiscordRoleBinding] | None = None,
-) -> dict[int, set[str]]:
-    """The bound roles each of those accounts earns right now, in a handful of queries.
-
-    The binding's scope names the seasons that count: the current one, the
-    season the binding names, or every season. captain is a captain seat,
-    team a roster row or a captain seat of that team, gnl_participant a
-    roster row or a signup and fantasy a drafted team, each in those seasons.
-    champion is scoped to one season, and a roster row of the team that tops
-    its standings earns it.
-    """
-    current = _current_season(session)
-    ids = [ident(user) for user in users]
-    rosters: dict[int, set[tuple[int, int]]] = defaultdict(set)
-    for row in session.scalars(
-        select(DBUserTeamSeason).where(col(DBUserTeamSeason.user_id).in_(ids))
-    ):
-        rosters[row.user_id].add((row.team_id, row.season_id))
-    captained: dict[int, set[tuple[int, int]]] = defaultdict(set)
-    for row in session.scalars(
-        select(DBTeamSeasonCaptain).where(col(DBTeamSeasonCaptain.user_id).in_(ids))
-    ):
-        captained[row.user_id].add((row.team_id, row.season_id))
-    signups: dict[int, set[int]] = defaultdict(set)
-    for user_id, signup_season in session.execute(
-        select(
-            col(DBUserSeasonSignup.user_id), col(DBUserSeasonSignup.season_id)
-        ).where(col(DBUserSeasonSignup.user_id).in_(ids))
-    ):
-        signups[user_id].add(signup_season)
-    drafted: dict[int, set[int]] = defaultdict(set)
-    for captain_id, drafted_season in session.execute(
-        select(col(FantasyTeam.captain_id), col(FantasyTeam.season_id)).where(
-            col(FantasyTeam.captain_id).in_(ids)
+def _season_teams(
+    session: OrmSession, season_id: int, bound: set[int]
+) -> Sequence[Team]:
+    """The teams that field the season, hold a roster or a captain in it, or
+    have a rule in it, by name."""
+    team_ids = (
+        set(
+            session.scalars(
+                select(col(DBTeamSeason.team_id)).where(
+                    col(DBTeamSeason.season_id) == season_id
+                )
+            )
         )
-    ):
-        drafted[captain_id].add(drafted_season)
-    if bindings is None:
-        bindings = _synced_bindings(session)
-    winners = derived.season_winners(
-        session,
-        {
-            binding.season_id
-            for binding in bindings
-            if binding.kind is RoleKind.champion and binding.season_id is not None
-        },
+        | set(
+            session.scalars(
+                select(col(DBUserTeamSeason.team_id)).where(
+                    col(DBUserTeamSeason.season_id) == season_id
+                )
+            )
+        )
+        | set(
+            session.scalars(
+                select(col(DBTeamSeasonCaptain.team_id)).where(
+                    col(DBTeamSeasonCaptain.season_id) == season_id
+                )
+            )
+        )
+        | bound
     )
-
-    roles: dict[int, set[str]] = {}
-    for user in users:
-        uid = ident(user)
-        seats = captained[uid]
-        earned_roles: set[str] = set()
-        for binding in bindings:
-            if binding.kind is RoleKind.champion:
-                earned = (winners.get(binding.season_id), binding.season_id) in rosters[
-                    uid
-                ]
-                if earned:
-                    earned_roles.add(binding.discord_role)
-                continue
-            # None is every season, which is what the all scope reads
-            if binding.scope is RoleScope.all:
-                season = None
-            elif binding.scope is RoleScope.season:
-                season = binding.season_id
-            else:
-                season = current
-            if binding.kind is RoleKind.captain:
-                earned = _earned_in({one for _, one in seats}, season)
-            elif binding.kind is RoleKind.team:
-                earned = _earned_in(
-                    {
-                        one
-                        for team, one in rosters[uid] | seats
-                        if team == binding.team_id
-                    },
-                    season,
-                )
-            elif binding.kind is RoleKind.gnl_participant:
-                earned = _earned_in(
-                    {one for _, one in rosters[uid]} | signups[uid], season
-                )
-            else:
-                earned = _earned_in(drafted[uid], season)
-            if earned:
-                earned_roles.add(binding.discord_role)
-        roles[uid] = earned_roles
-    return roles
-
-
-def _accounts(session: OrmSession, user_ids: Iterable[int] | None) -> Sequence[User]:
-    """The accounts to check: those with a Discord id, in id order."""
-    statement = select(User).where(col(User.discordId) != "")
-    if user_ids is not None:
-        statement = statement.where(col(User.id).in_(list(user_ids)))
-    return session.scalars(statement.order_by(col(User.id))).all()
-
-
-def _diffs(
-    session: OrmSession, users: Sequence[User], roles: set[str] | None = None
-) -> list[DiscordRoleReport]:
-    """The accounts whose guild roles differ from what the database says.
-
-    With roles named, only those bound roles are compared and the rest are
-    left as the guild holds them.
-    """
-    bound = {binding.discord_role for binding in _synced_bindings(session)}
-    if roles is not None:
-        bound &= roles
-    expected_of = expected_roles_of(users, session)
-    # A full report reads the guild once; a named few read their own members
-    guild = discord.guild_members() if len(users) > 5 else None
-    reports = []
-    for user in users:
-        discord_id = user.discordId
-        if not discord_id:
-            continue
-        if guild is not None:
-            actual = guild.get(discord_id)
-        else:
-            actual = discord.member_roles(discord_id)
-        if actual is None:
-            continue
-        expected = expected_of[ident(user)] & bound
-        missing = sorted(expected - actual)
-        extra = sorted(bound & (actual - expected))
-        if missing or extra:
-            reports.append(
-                DiscordRoleReport(
-                    user_id=ident(user),
-                    discord_id=discord_id,
-                    name=user.name,
-                    missing=missing,
-                    extra=extra,
-                )
-            )
-    return reports
-
-
-def report(user_ids: Iterable[int] | None = None) -> list[DiscordRoleReport]:
-    """Every account the guild disagrees with, or those the caller names."""
-    with Session.begin() as session:
-        return _diffs(session, _accounts(session, user_ids))
-
-
-def sync(
-    user_ids: Iterable[int] | None = None, role_ids: Iterable[str] | None = None
-) -> list[DiscordRoleReport]:
-    """Grant what those accounts earn and take back the bound roles they do not."""
-    with Session.begin() as session:
-        reports = _diffs(
-            session,
-            _accounts(session, user_ids),
-            set(role_ids) if role_ids is not None else None,
-        )
-    for account in reports:
-        for role in account.missing:
-            discord.set_role(account.discord_id, role, grant=True)
-        for role in account.extra:
-            discord.set_role(account.discord_id, role, grant=False)
-    return reports
-
-
-def team_roles() -> dict[int, str]:
-    """The role bound to each team, for the season export sheet."""
-    with Session.begin() as session:
-        return {
-            binding.team_id: binding.discord_role
-            for binding in session.scalars(
-                select(DiscordRoleBinding).where(
-                    col(DiscordRoleBinding.kind) == RoleKind.team
-                )
-            )
-            if binding.team_id
-        }
-
-
-def _holders(session: OrmSession, rows: Sequence[DiscordRoleBinding]) -> Counter[str]:
-    """How many accounts with a Discord id earn each of those bindings' roles now."""
-    earned = expected_roles_of(_accounts(session, None), session, rows)
-    return Counter(role for roles in earned.values() for role in roles)
-
-
-def _public(session: OrmSession, row: DiscordRoleBinding) -> DiscordRoleBindingPublic:
-    public = DiscordRoleBindingPublic.model_validate(row)
-    public.holders = _holders(session, [row])[row.discord_role]
-    return public
-
-
-def bindings() -> list[DiscordRoleBindingPublic]:
-    with Session.begin() as session:
-        rows = DiscordRoleBinding.get_all(session)
-        winners = derived.season_winners(
-            session,
-            {
-                row.season_id
-                for row in rows
-                if row.kind is RoleKind.champion and row.season_id is not None
-            },
-        )
-        holders = _holders(session, rows)
-        answer = []
-        for row in rows:
-            public = DiscordRoleBindingPublic.model_validate(row)
-            public.holders = holders[row.discord_role]
-            if row.kind is RoleKind.champion:
-                # Derived, not stored: the page names the winning team with it
-                public.team_id = winners.get(row.season_id)
-            answer.append(public)
-        return answer
-
-
-def guild_roles() -> list[GuildRole]:
-    """Every guild role, with the ones an admin hid flagged as hidden."""
-    roles = discord.guild_roles()
-    with Session.begin() as session:
-        hidden = set(session.scalars(select(col(DiscordRoleHidden.discord_role))))
-    for role in roles:
-        role.hidden = role.id in hidden
-    return roles
-
-
-def hide_role(discord_role: str) -> DiscordRoleHiddenWrite:
-    """Hide a role the app must never touch. Hiding a hidden role changes nothing."""
-    with Session.begin() as session:
-        bound = session.scalar(
-            select(DiscordRoleBinding).where(
-                col(DiscordRoleBinding.discord_role) == discord_role
-            )
-        )
-        if bound is not None:
-            raise BadRequestError("Unbind the role before hiding it")
-        row = session.get(DiscordRoleHidden, discord_role)
-        if row is None:
-            row = DiscordRoleHidden.add(session, {"discord_role": discord_role})
-        return DiscordRoleHiddenWrite.model_validate(row)
-
-
-def unhide_role(discord_role: str) -> None:
-    """Show the role again, so a binding can name it."""
-    with Session.begin() as session:
-        row = session.get(DiscordRoleHidden, discord_role)
-        if row is None:
-            raise NotFoundError(f"Discord role is not hidden: {discord_role}")
-        session.delete(row)
-
-
-def _group_key(group: RoleGroup) -> str:
-    """The synthetic role id a group is counted under."""
-    return f"{group.kind.value}:{group.team_id or ''}"
-
-
-def _season_teams(session: OrmSession, season_id: int | None) -> Sequence[Team]:
-    """The teams that played or were captained in that season, or in any of them, by name."""
-    rosters = select(col(DBUserTeamSeason.team_id))
-    seats = select(col(DBTeamSeasonCaptain.team_id))
-    if season_id is not None:
-        rosters = rosters.where(col(DBUserTeamSeason.season_id) == season_id)
-        seats = seats.where(col(DBTeamSeasonCaptain.season_id) == season_id)
-    team_ids = set(session.scalars(rosters)) | set(session.scalars(seats))
     return session.scalars(
         select(Team).where(col(Team.id).in_(team_ids)).order_by(col(Team.name))
     ).all()
 
 
-def role_groups(
-    season_id: int | None = None, scope: RoleScope = RoleScope.current
-) -> list[RoleGroup]:
-    """Every group of accounts a binding of that scope can name, and how many earn it now."""
+def _members() -> list[dict[str, Any]] | None:
+    """The guild's members, None without a bot token; 502 when Discord is silent."""
+    if not discord.connected():
+        return None
+    members = discord.guild_member_list()
+    if members is None:
+        raise ApiError(502, {"error": discord.GUILD_SILENT})
+    return members
+
+
+def season_view(season_id: int) -> SeasonRoles:
+    """Every rule the season can have, and what a sync of each would change now."""
+    members = _members()
+    held = (
+        {m["user"]["id"]: set(m.get("roles", [])) for m in members}
+        if members is not None
+        else {}
+    )
+    names = {m["user"]["id"]: discord.member_name(m) for m in members or []}
     with Session.begin() as session:
-        season = season_id or _current_season(session)
-        # A group carries the season only when its scope reads one
-        named = season if scope is RoleScope.season else None
-        groups = [
-            RoleGroup(
-                kind=RoleKind.captain, scope=scope, season_id=named, label="Captains"
-            ),
-            RoleGroup(
-                kind=RoleKind.gnl_participant,
-                scope=scope,
-                season_id=named,
-                label="Players",
-            ),
-            RoleGroup(
-                kind=RoleKind.fantasy, scope=scope, season_id=named, label="Bettors"
-            ),
-            RoleGroup(
-                kind=RoleKind.champion,
-                scope=RoleScope.season,
-                season_id=season,
-                label="Champions",
-            ),
-        ]
-        for team in _season_teams(session, None if scope is RoleScope.all else season):
-            groups.append(
-                RoleGroup(
-                    kind=RoleKind.team,
-                    scope=scope,
-                    season_id=named,
-                    team_id=ident(team),
-                    label=team.name,
+        if session.get(Season, season_id) is None:
+            raise NotFoundError(f"Season not found by id: {season_id}")
+        bindings = {_key(row): row for row in _bindings(session, season_id)}
+        earned = _earners(session, season_id)
+        teams = _season_teams(
+            session,
+            season_id,
+            {key[1] for key in bindings if key[1] is not None},
+        )
+        bound_roles = {row.discord_role for row in bindings.values()}
+        holders = {
+            discord_id for discord_id, roles in held.items() if roles & bound_roles
+        }
+        earner_ids = set().union(*earned.values())
+        users = session.scalars(
+            select(User).where(
+                or_(
+                    col(User.id).in_(earner_ids),
+                    col(User.discordId).in_(holders),
                 )
             )
-        bindings = [
-            DiscordRoleBinding(
-                kind=group.kind,
-                scope=group.scope,
-                season_id=group.season_id,
-                team_id=group.team_id,
-                discord_role=_group_key(group),
-            )
-            for group in groups
+        ).all()
+        by_id = {ident(user): user for user in users}
+        by_discord = {user.discordId: user for user in users if user.discordId}
+
+        keys: list[tuple[RuleKey, str]] = [
+            ((RoleKind.gnl_participant, None), "Season role"),
+            *(((RoleKind.team, ident(team)), team.name) for team in teams),
+            ((RoleKind.fantasy, None), "Fantasy league"),
         ]
-        earned = expected_roles_of(_accounts(session, None), session, bindings)
-        counts = Counter(role for roles in earned.values() for role in roles)
-        for group in groups:
-            group.count = counts[_group_key(group)]
-        return groups
+        rules = []
+        for key, label in keys:
+            binding = bindings.get(key)
+            rule = SeasonRule(
+                kind=key[0],
+                team_id=key[1],
+                label=label,
+                binding_id=binding.id if binding else None,
+                discord_role=binding.discord_role if binding else None,
+            )
+            role = rule.discord_role
+            earning = sorted(earned.get(key, set()), key=lambda uid: by_id[uid].name)
+            for uid in earning:
+                user = by_id[uid]
+                account = RoleAccount(
+                    user_id=uid, discord_id=user.discordId or "", name=user.name
+                )
+                if not user.discordId:
+                    rule.skipped.append(
+                        account.model_copy(update={"reason": "no_discord"})
+                    )
+                elif members is not None and user.discordId not in held:
+                    rule.skipped.append(
+                        account.model_copy(update={"reason": "not_in_server"})
+                    )
+                elif role is not None and role in held.get(user.discordId, set()):
+                    rule.unchanged += 1
+                else:
+                    rule.add.append(account)
+            if role is not None:
+                earning_ids = {by_id[uid].discordId for uid in earning}
+                for discord_id in sorted(held):
+                    if role in held[discord_id] and discord_id not in earning_ids:
+                        user = by_discord.get(discord_id)
+                        rule.remove.append(
+                            RoleAccount(
+                                user_id=ident(user) if user else None,
+                                discord_id=discord_id,
+                                name=user.name if user else names[discord_id],
+                            )
+                        )
+            rules.append(rule)
+        return SeasonRoles(
+            season_id=season_id,
+            auto_season_id=_auto_season(session),
+            connected=members is not None,
+            rules=rules,
+        )
+
+
+def _apply(changes: list[RoleChange]) -> RoleSyncResult:
+    """Write each change, and name the ones Discord refused."""
+    refused = [
+        change
+        for change in changes
+        if not discord.set_role(change.discord_id, change.discord_role, change.grant)
+    ]
+    return RoleSyncResult(applied=len(changes) - len(refused), refused=refused)
+
+
+def sync(season_id: int, binding_ids: Iterable[int] | None = None) -> RoleSyncResult:
+    """Grant and take back what the season view says, for those rules or every bound one."""
+    view = season_view(season_id)
+    if not view.connected:
+        raise ApiError(503, {"error": "Discord is not connected"})
+    named = set(binding_ids) if binding_ids is not None else None
+    changes = [
+        RoleChange(
+            user_id=account.user_id,
+            discord_id=account.discord_id,
+            name=account.name,
+            discord_role=rule.discord_role,
+            grant=grant,
+        )
+        for rule in view.rules
+        if rule.discord_role is not None and (named is None or rule.binding_id in named)
+        for accounts, grant in ((rule.add, True), (rule.remove, False))
+        for account in accounts
+    ]
+    return _apply(changes)
+
+
+def sync_accounts(user_ids: Iterable[int]) -> RoleSyncResult:
+    """Bring those accounts in line with the rules of the season automatic
+    sync follows; nothing while it follows none."""
+    ids = set(user_ids)
+    if not ids or not discord.connected():
+        return RoleSyncResult()
+    with Session.begin() as session:
+        season_id = _auto_season(session)
+        if season_id is None:
+            return RoleSyncResult()
+        bindings = _bindings(session, season_id)
+        if not bindings:
+            return RoleSyncResult()
+        earned = _earners(session, season_id)
+        accounts = session.execute(
+            select(col(User.id), col(User.discordId), col(User.name))
+            .where(col(User.id).in_(ids), col(User.discordId) != "")
+            .order_by(col(User.id))
+        ).all()
+        rules = [(_key(row), row.discord_role) for row in bindings]
+    # A few accounts read their own members; more read the guild once
+    guild = discord.guild_members() if len(accounts) > 5 else None
+    changes = []
+    for user_id, discord_id, name in accounts:
+        held = (
+            guild.get(discord_id)
+            if guild is not None
+            else discord.member_roles(discord_id)
+        )
+        if held is None:
+            continue
+        for key, role in rules:
+            earns = user_id in earned.get(key, set())
+            if earns != (role in held):
+                changes.append(
+                    RoleChange(
+                        user_id=user_id,
+                        discord_id=discord_id,
+                        name=name,
+                        discord_role=role,
+                        grant=earns,
+                    )
+                )
+    return _apply(changes)
+
+
+def team_roles(season_id: int) -> dict[int, str]:
+    """The role each team's rule names in that season."""
+    with Session.begin() as session:
+        return {
+            row.team_id: row.discord_role
+            for row in _bindings(session, season_id)
+            if row.kind is RoleKind.team and row.team_id is not None
+        }
+
+
+def bindings(season_id: int) -> list[DiscordRoleBindingPublic]:
+    with Session.begin() as session:
+        return [
+            DiscordRoleBindingPublic.model_validate(row)
+            for row in _bindings(session, season_id)
+        ]
 
 
 def _manageable(discord_role: str) -> None:
@@ -414,54 +361,50 @@ def _manageable(discord_role: str) -> None:
         )
 
 
-def _unhidden(session: OrmSession, discord_role: str) -> None:
-    """Refuse a role an admin hid: the app must never touch it."""
-    if session.get(DiscordRoleHidden, discord_role) is not None:
-        raise BadRequestError("Unhide the role before binding it")
-
-
-def _check(binding: DiscordRoleBindingBase) -> None:
-    """Refuse a binding no account could ever earn, and drop a season its scope never reads."""
-    if binding.kind is RoleKind.admin:
-        raise BadRequestError("Admin roles are hand-managed in Discord, not synced")
-    if binding.kind is RoleKind.team and binding.team_id is None:
-        raise BadRequestError("A team binding needs the team that earns it")
-    if binding.kind is RoleKind.champion:
-        if binding.scope is not RoleScope.season:
-            raise BadRequestError(
-                "A champion binding crowns one season, so its scope is season"
-            )
-        if binding.team_id is not None:
-            raise BadRequestError("The champion team is derived from the standings")
-    if binding.scope is RoleScope.season:
-        if binding.season_id is None:
-            raise BadRequestError("A season binding needs the season it follows")
+def _check(session: OrmSession, data: DiscordRoleBindingCreate) -> None:
+    """Refuse a rule the season cannot hold, or one it holds already."""
+    if data.kind is RoleKind.team:
+        if data.team_id is None:
+            raise BadRequestError("A team rule needs the team that earns it")
     else:
-        binding.season_id = None
+        data.team_id = None
+    if session.get(Season, data.season_id) is None:
+        raise NotFoundError(f"Season not found by id: {data.season_id}")
+    if any(_key(row) == _key(data) for row in _bindings(session, data.season_id)):
+        raise BadRequestError("That rule has a role already; change its role instead")
+
+
+def _write(session: OrmSession) -> None:
+    """Flush, and say so when the season uses the role for another rule."""
+    try:
+        session.flush()
+    except IntegrityError as error:
+        raise BadRequestError(
+            "Another rule of this season uses that role already"
+        ) from error
 
 
 def add_binding(data: DiscordRoleBindingCreate) -> DiscordRoleBindingPublic:
-    _check(data)
     _manageable(data.discord_role)
     with Session.begin() as session:
-        _unhidden(session, data.discord_role)
-        binding = DiscordRoleBinding.add(session, data.model_dump())
-        return _public(session, binding)
+        _check(session, data)
+        binding = DiscordRoleBinding(**data.model_dump())
+        session.add(binding)
+        _write(session)
+        return DiscordRoleBindingPublic.model_validate(binding)
 
 
 def update_binding(
     binding_id: int, data: DiscordRoleBindingUpdate
 ) -> DiscordRoleBindingPublic:
+    _manageable(data.discord_role)
     with Session.begin() as session:
-        binding = DiscordRoleBinding.update(
-            session, binding_id, **data.model_dump(exclude_unset=True)
-        )
-        if not binding:
+        binding = session.get(DiscordRoleBinding, binding_id)
+        if binding is None:
             raise NotFoundError(f"Discord role binding not found by id: {binding_id}")
-        _check(binding)
-        _unhidden(session, binding.discord_role)
-        _manageable(binding.discord_role)
-        return _public(session, binding)
+        binding.discord_role = data.discord_role
+        _write(session)
+        return DiscordRoleBindingPublic.model_validate(binding)
 
 
 def delete_binding(binding_id: int) -> None:
