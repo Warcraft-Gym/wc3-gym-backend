@@ -1,8 +1,14 @@
 # Bundle history
 
-## 2026-12-17
+## 2026-12-27
 
 * **Add**: `/announcematch weeknum team1name team2name` posts a week's GNL match in the channel with the text the earlier bot used, its rules and schedule links on the GNL website; an admin or a captain of the current season runs it, and a second run edits the post (`discord_post` kind `announcematch`). [Discord integration](concepts/discord-integration.md).
+
+## 2026-12-18
+
+* **Add**: `GET /users/{user_id}/casts` answers the series a member cast, newest first and paged, each with that member's cast alone, edge cached as running. [Series reporting](concepts/series-reporting.md), [response shapes](api/response-shapes.md).
+* **Add**: `GET /series/{series_id}/replays` answers the stored replay of each game of one series, open and edge cached as running. [Series reporting](concepts/series-reporting.md).
+* **Update**: `GET /home/series` holds a fourth list, `recent`, the five newest played series; a played row says whether it holds a replay and the most games its format allows, never the count of stored replays. All four lists of that read hold GNL series only; `GET /home/series/upcoming` keeps every kind. [Events module](concepts/events-module.md).
 
 ## 2026-12-14
 

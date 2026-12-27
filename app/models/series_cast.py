@@ -8,7 +8,7 @@ stored: they derive at read time from the series result and the row's VOD.
 import re
 from datetime import datetime
 from typing import Self
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import field_validator
 from sqlalchemy import UniqueConstraint
@@ -18,25 +18,43 @@ from app.models.base import DBModel, PublicModel, ident
 from app.models.types import UTCDateTime, utcnow
 from app.models.user import User
 
-STREAM_HOSTS = {"twitch.tv", "youtube.com", "youtu.be"}
 
-
-def _host_path(value: str) -> tuple[str, str, str]:
-    """The URL with its scheme, its host without www or m, and its path."""
+def _host_path(value: str) -> tuple[str, str, str, str]:
+    """The URL with its scheme, its host without www or m, its path and its query."""
     value = value.strip()
     if not re.match(r"https?://", value, re.IGNORECASE):
         value = f"https://{value}"
     parts = urlsplit(value)
     host = re.sub(r"^(www|m)\.", "", parts.hostname or "")
-    return value, host, parts.path.rstrip("/")
+    return value, host, parts.path.rstrip("/"), parts.query
+
+
+def _shaped(value: str, paths: dict[str, str]) -> bool:
+    """Whether the link has no whitespace and its path takes a shape its host has in
+    `paths`; a YouTube watch page also needs its `v`."""
+    value, host, path, query = _host_path(value)
+    if re.search(r"\s", value) or host not in paths:
+        return False
+    if host == "youtube.com" and path == "/watch" and not parse_qs(query).get("v"):
+        return False
+    return re.fullmatch(paths[host], path) is not None
+
+
+# The paths a cast link takes: a channel, its live page, or one stream or video
+CHANNEL_PATHS = {
+    "twitch.tv": r"/(?!videos$)[A-Za-z0-9_]+|/videos/\d+",
+    "youtube.com": r"/@[^/]+(/live)?|/(channel|c|user)/[^/]+|/live/[\w-]+|/watch",
+    "youtu.be": r"/[\w-]+",
+}
 
 
 def channel_url(value: str) -> str:
-    """The URL with its scheme, or a ValueError when it is not a Twitch or YouTube link."""
-    value, host, path = _host_path(value)
-    if host not in STREAM_HOSTS or not path:
-        raise ValueError("A twitch.tv, youtube.com or youtu.be link is needed")
-    return value
+    """The URL with its scheme, or a ValueError when it takes no shape CHANNEL_PATHS names."""
+    if not _shaped(value, CHANNEL_PATHS):
+        raise ValueError(
+            "A Twitch channel or video link, or a YouTube channel or stream link, is needed"
+        )
+    return _host_path(value)[0]
 
 
 def channel_host(value: str) -> str:
@@ -54,8 +72,7 @@ VOD_PATHS = {
 
 def is_video_url(value: str) -> bool:
     """One video rather than a channel: a YouTube stream URL is its own VOD."""
-    _, host, path = _host_path(value)
-    return host in VOD_PATHS and re.fullmatch(VOD_PATHS[host], path) is not None
+    return _shaped(value, VOD_PATHS)
 
 
 def vod_url(value: str) -> str:

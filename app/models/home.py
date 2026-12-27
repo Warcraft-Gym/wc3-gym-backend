@@ -1,16 +1,17 @@
 """The shapes of the home hub read.
 
-The hub prints series of every event kind side by side, so a row carries the
-context label in parts and nothing the card does not draw. The player shape is
+The upcoming list and a member's casts print series of every event kind side
+by side, so a row carries the context label in parts and nothing the card does
+not draw. The player shape is
 this read's own: the reduced user of the other list reads carries links, ids
-and stamps the hub never prints, and the hub answers three lists in one request.
+and stamps the hub never prints, and the hub answers four lists in one request.
 """
 
 from datetime import datetime
 from typing import Self
 
 from app.models.base import PublicModel
-from app.models.series import SeriesPublic
+from app.models.series import SeriesPublic, has_result
 from app.models.series_cast import CastPublic
 from app.models.team_summary import TeamSummaryPublic
 from app.models.user import UserSummaryPublic
@@ -71,6 +72,10 @@ class HomeSeriesRow(PublicModel):
     player1_score: int | None = None
     player2_score: int | None = None
     cast: HomeCast | None = None
+    # True when a played series has a stored replay; the count would tell the score
+    replays: bool | None = None
+    # The most games a played series can hold, one slot each; null on a booked row
+    games: int | None = None
 
     @classmethod
     def from_series(
@@ -96,7 +101,7 @@ class HomeSeriesRow(PublicModel):
             player2=_side(series.player2, series.player2_race, series.player2_mmr),
             player1_score=series.player1_score,
             player2_score=series.player2_score,
-            cast=_cast(series.casts),
+            cast=_cast(series.casts, played=has_result(series)),
         )
 
 
@@ -113,11 +118,14 @@ class UpcomingSeriesRow(HomeSeriesRow):
 
 
 class HomeSeries(PublicModel):
-    """The three series lists the home hub draws, in one answer."""
+    """The four series lists the home hub draws, in one answer, of GNL events
+    only: the next booked series, the claimed ones, the cast ones with a VOD,
+    and the newest played."""
 
     next: list[HomeSeriesRow] = []
     casts_upcoming: list[HomeSeriesRow] = []
     casts_recent: list[HomeSeriesRow] = []
+    recent: list[HomeSeriesRow] = []
 
 
 def _side(
@@ -131,9 +139,12 @@ def _side(
     )
 
 
-def _cast(casts: list[CastPublic]) -> HomeCast | None:
-    """The one cast a card names: the first that holds a VOD, else the first claim."""
-    if not casts:
+def _cast(casts: list[CastPublic], played: bool) -> HomeCast | None:
+    """The one cast a card names: the first that holds a VOD, else, on a series
+    still to play, the first claim. A played series with no VOD names none."""
+    cast = next((row for row in casts if row.vod_url), None)
+    if cast is None and casts and not played:
+        cast = casts[0]
+    if cast is None:
         return None
-    cast = next((row for row in casts if row.vod_url), casts[0])
     return HomeCast(name=cast.name, url=cast.vod_url or cast.channel_url)

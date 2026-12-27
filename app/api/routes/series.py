@@ -9,6 +9,7 @@ from app.api.deps import (
     RequireMember,
     SeriesServiceDep,
     UserServiceDep,
+    edge_cache,
     event_edge_cache,
     own_match,
     require_admin,
@@ -22,8 +23,9 @@ from app.models.series import (
     SeriesUpdate,
 )
 from app.models.series_cast import CastPublic, CastWrite, ClaimWrite, VodWrite
+from app.models.series_replay import SeriesReplayPublic
 from app.models.series_summary import SeriesSummaryPublic
-from app.services import casts, series_edit, series_summary, stage_engine
+from app.services import casts, replays, series_edit, series_summary, stage_engine
 
 logger = logging.getLogger(__name__)
 
@@ -161,16 +163,19 @@ def get_series_summary_by_event(
     )
 
 
-def caster(claims: RequireMember, user_service: UserServiceDep) -> tuple[int, bool]:
-    """The users row behind a member's session, and whether it is an admin."""
+def caster(
+    claims: RequireMember, user_service: UserServiceDep
+) -> tuple[int | None, bool]:
+    """The users row behind a member's session, and whether it is an admin.
+    An admin may have no row; a member without one is answered 404."""
     user_id = user_service.id_by_discord_id(str(claims["sub"]))
-    if user_id is None:
-        raise NotFoundError("player_not_found")
     admin = is_admin(claims)
+    if user_id is None and not admin:
+        raise NotFoundError("player_not_found")
     return user_id, admin
 
 
-Caster = Annotated[tuple[int, bool], Depends(caster)]
+Caster = Annotated[tuple[int | None, bool], Depends(caster)]
 
 
 @router.get("/series/{series_id}/casts")
@@ -179,10 +184,21 @@ def get_casts(series_id: int) -> list[CastPublic]:
     return casts.for_series(series_id)
 
 
+@router.get("/series/{series_id}/replays")
+def get_series_replays(series_id: int, response: Response) -> list[SeriesReplayPublic]:
+    """The replay of every game played in this series, in game order, each with
+    a download link. A series with none, or no series, answers an empty list."""
+    edge_cache(response, "running")  # the download links outlast the cache by days
+    return replays.for_series(series_id)
+
+
 @router.post("/series/{series_id}/casts", status_code=201)
 def claim_series(series_id: int, data: ClaimWrite, who: Caster) -> list[CastPublic]:
     """Claim the series to cast it. A series that is over is claimed with its VOD."""
-    return casts.claim(series_id, who[0], data.channel_url, data.vod_url)
+    user_id = who[0]
+    if user_id is None:
+        raise NotFoundError("player_not_found")
+    return casts.claim(series_id, user_id, data.channel_url, data.vod_url)
 
 
 @router.put("/series/{series_id}/casts/{cast_id}")
@@ -209,5 +225,7 @@ def unclaim_series(series_id: int, cast_id: int, who: Caster) -> None:
 
 @router.get("/casts/last")
 def last_cast_channel(who: Caster) -> dict[str, str | None]:
-    """The channel of your newest claim, to pre-fill the next one."""
-    return {"channel_url": casts.last_channel(who[0])}
+    """The channel of your newest claim, to pre-fill the next one.
+    An admin with no player row gets none."""
+    user_id = who[0]
+    return {"channel_url": None if user_id is None else casts.last_channel(user_id)}

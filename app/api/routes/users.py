@@ -17,6 +17,7 @@ from app.core.exceptions import ApiError
 from app.core.security import is_admin
 from app.models.draft_board import PairMeeting
 from app.models.enums import Race
+from app.models.home import UpcomingSeriesRow
 from app.models.link_prompt import LinkPromptPublic, PromptAnswer
 from app.models.player_history import PlayerHistory
 from app.models.player_reads import (
@@ -36,7 +37,7 @@ from app.models.user import (
 from app.models.user_battle_tag import MergePlan, MergeWrite, TagMoveWrite, TagWrite
 from app.models.user_block import SoftBlocksPublic
 from app.models.w3c_ladder_match import LadderPlayer, W3CSeasonLadder
-from app.services import draft_board, player_history, player_reads
+from app.services import draft_board, home, player_history, player_reads
 
 logger = logging.getLogger(__name__)
 
@@ -307,6 +308,23 @@ def get_user_series(
     rows, total = player_reads.series(user_id, event_id, limit=limit, offset=offset)
     response.headers["X-Total-Count"] = str(total)
     edge_cache(response, "settled")
+    return rows
+
+
+# Read from the player page's Casts card; an empty field is left out, as on the hub
+@router.get("/users/{user_id}/casts", response_model_exclude_none=True)
+def get_user_casts(
+    user_id: int,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[UpcomingSeriesRow]:
+    """One page of the series this member cast, at most 50, newest first and
+    the untimed last: the upcoming row of each, with only this member's cast
+    in `casts`. Published events only."""
+    rows, total = home.casts_of(user_id, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
+    edge_cache(response, "running")  # series are claimed and cast through the day
     return rows
 
 

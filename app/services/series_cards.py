@@ -295,6 +295,14 @@ def result_lines(series: SeriesPublic, marks: Ratings) -> list[str]:
     if vods:
         lines += ["", "**VODs**", *vods]
     site = frontend_url()
+    # A caster with an account and no VOD yet is sent to the series page; nobody is tagged
+    if site and any(
+        cast.user_id is not None and not cast.vod_url for cast in series.casts
+    ):
+        lines += [
+            "",
+            f"Casters: add your VOD on the [series page](<{site}/series/{series.id}>).",
+        ]
     if site and series.match:
         lines += ["", f"[Match page](<{site}/match/{series.match.id}>)"]
     return lines

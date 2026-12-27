@@ -144,15 +144,81 @@ def test_the_profile_channel_pre_fills_the_next_claim(
     )
     assert casts.last_channel(user_id) == "https://twitch.tv/fromtheclaim"
 
+    # A YouTube channel never pre-fills: a YouTube cast links the stream itself
     resp = client.put(
         "/user-info", json={"youtube_url": "@gnlcaster"}, headers=player_one
     )
     assert resp.status_code == 200, resp.text
-    assert casts.last_channel(user_id) == "https://youtube.com/@gnlcaster"
+    assert casts.last_channel(user_id) == "https://twitch.tv/fromtheclaim"
 
-    # twitch comes first when the profile carries both
+    # The profile's Twitch channel comes before the claims
     client.put("/user-info", json={"twitch_url": "gnlcaster"}, headers=player_one)
     assert casts.last_channel(user_id) == "https://twitch.tv/gnlcaster"
+
+
+def test_a_youtube_channel_pre_fills_nothing(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str]
+) -> None:
+    user_id = seeded["player_ids"][0]
+    resp = client.put(
+        "/user-info", json={"youtube_url": "@gnlcaster"}, headers=player_one
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.post(
+        f"/series/{seeded['series_open_id']}/casts",
+        json={"channel_url": "youtube.com/@gnlcaster"},
+        headers=player_one,
+    )
+    assert resp.status_code == 201, resp.text
+    assert casts.last_channel(user_id) is None
+
+
+def claim(
+    client: Client, seeded: dict[str, Any], session: dict[str, str], url: str
+) -> None:
+    resp = client.post(
+        f"/series/{seeded['series_open_id']}/casts",
+        json={"channel_url": url},
+        headers=session,
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def profile_twitch(client: Client, seeded: dict[str, Any]) -> str | None:
+    return client.get(f"/users/{seeded['player_ids'][0]}").json()["twitch_url"]
+
+
+def test_the_first_twitch_claim_fills_an_empty_profile_channel(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str]
+) -> None:
+    claim(client, seeded, player_one, "https://www.twitch.tv/GNLcaster/")
+    assert profile_twitch(client, seeded) == "https://www.twitch.tv/GNLcaster/"
+
+
+def test_a_claim_never_overwrites_the_profile_channel(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str]
+) -> None:
+    resp = client.put(
+        "/user-info", json={"twitch_url": "gnlcaster"}, headers=player_one
+    )
+    assert resp.status_code == 200, resp.text
+    claim(client, seeded, player_one, "twitch.tv/othercaster")
+    assert profile_twitch(client, seeded) == "https://twitch.tv/gnlcaster"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "youtube.com/@gnlcaster",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "twitch.tv/videos/2233445566",
+    ],
+)
+def test_a_youtube_or_twitch_video_claim_fills_no_profile_channel(
+    client: Client, seeded: dict[str, Any], player_one: dict[str, str], url: str
+) -> None:
+    claim(client, seeded, player_one, url)
+    assert profile_twitch(client, seeded) is None
 
 
 BAD_STORED = {
