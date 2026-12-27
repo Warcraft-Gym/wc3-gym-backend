@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-27
+
+* **Add**: `/announcematch weeknum team1name team2name` posts a week's GNL match in the channel with the text the earlier bot used, its rules and schedule links on the GNL website; an admin or a captain of the current season runs it, and a second run edits the post (`discord_post` kind `announcematch`). [Discord integration](concepts/discord-integration.md).
+
 ## 2026-12-18
 
 * **Add**: `GET /users/{user_id}/casts` answers the series a member cast, newest first and paged, each with that member's cast alone, edge cached as running. [Series reporting](concepts/series-reporting.md), [response shapes](api/response-shapes.md).
