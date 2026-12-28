@@ -4,7 +4,7 @@ title: Discord integration
 description: Slash commands arrive through a separate adapter and are checked and answered here, cards are posted and edited under a rate limit, cups announce themselves to the members who opt in, and each season's role rules are mirrored to the guild after a preview.
 resource: ../../../app/services/interactions.py
 tags: [discord]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-27T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-27T16:30:00Z }
 sources:
   - id: interactions
     resource: ../../../app/services/interactions.py
@@ -77,7 +77,7 @@ The Discord login reads the account once, with a token that only identifies it, 
 
 Every Discord call goes through one `requests.Session` in `app/services/discord.py`, so calls reuse a connection. `role_for` keeps each account's member or guest answer for `ROLE_TTL` seconds in the process, so a guild join or leave shows within a minute; a failed read is never kept. The full member list is kept for `ROLE_TTL` seconds as well, so the reads of one page share it, and a role write that goes through updates the kept copy. A call Discord answers with 429 waits the `retry_after` it names, at most `RETRY_WAIT_LIMIT` seconds, and is sent once more. A guild read Discord does not answer is a 502, never an empty list. `app_emojis` keeps the first successful read for the life of the process and reads again after a failure.
 
-`discord_role_binding` holds each season's role rules. `GET /config/discord-roles?season_id=` lists every rule the season can have, bound or not, with who gets the role (`add`), who holds it without earning it (`remove`, a guild member with no app account included), who earns it and cannot be reached (`skipped`, with `no_discord` or `not_in_server`) and how many hold it already. It reads the member list once and the database in a handful of queries. `POST /config/discord-roles/sync` with `season_id` and optional `binding_ids` applies that and answers how many writes went through and which ones Discord refused; the roles page sends one call per rule. Without a bot token the view sets `connected` false and the sync answers 503. The bot's role must sit directly above the season and team roles in the guild's role list and below everything else, because a bot manages only roles below its own, and the bot needs the Server Members intent to read the member list. See [roles](roles-and-permissions.md).
+`discord_role_binding` holds each season's role rules. `GET /config/discord-roles?season_id=` lists every rule the season can have, bound or not, with who gets the role (`add`), who holds it without earning it (`remove`, a guild member with no app account included), who earns it and cannot be reached (`skipped`, with `no_discord` or `not_in_server`) and who holds it already (`keep`), each person once with their name. It reads the member list once and the database in a handful of queries. `POST /config/discord-roles/sync` with `season_id` and optional `binding_ids` applies that and answers how many writes went through and which ones Discord refused; the roles page sends one call per rule. Without a bot token the view sets `connected` false and the sync answers 503. The bot's role must sit directly above the season and team roles in the guild's role list and below everything else, because a bot manages only roles below its own, and the bot needs the Server Members intent to read the member list. See [roles](roles-and-permissions.md).
 
 # Reading a Discord link
 
