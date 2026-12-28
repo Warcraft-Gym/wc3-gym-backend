@@ -1,4 +1,4 @@
-"""The production build's Discord step: the commands and the emojis, and never a failed build."""
+"""The production and staging builds' Discord step: the commands and the emojis, and never a failed build."""
 
 import json
 import re
@@ -120,11 +120,45 @@ def test_an_unreachable_discord_never_fails_the_build(
     assert "emojis were not uploaded: ConnectionError" in out
 
 
-def test_only_production_sets_discord_up_after_the_migrations() -> None:
+def test_production_and_staging_set_discord_up_after_the_migrations() -> None:
     build = json.loads(Path("vercel.json").read_text())["buildCommand"]
     branches = dict(re.findall(r"(\w+)\) (.*?) ;;", build))
     assert branches["production"] == (
         "uv run --frozen alembic upgrade head"
         " && uv run --frozen python -m api.discord_setup"
     )
-    assert "discord_setup" not in branches["preview"]
+    assert branches["preview"] == (
+        "uv run --frozen python api/preview_db.py"
+        " && uv run --frozen python -m api.discord_setup"
+    )
+
+
+# Staging writes the commands, reads the emoji list and adds both emojis
+@pytest.mark.parametrize(
+    ("branch", "writes"), [("main", ["PUT", "GET", "POST", "POST"]), ("feature/x", [])]
+)
+def test_a_preview_sets_discord_up_only_as_staging(
+    monkeypatch: pytest.MonkeyPatch,
+    discord_values: Path,
+    branch: str,
+    writes: list[str],
+) -> None:
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.setenv("PREVIEW_BRANCH", branch)
+    made: list[str] = []
+
+    class Answer:
+        ok = True
+        status_code = 200
+
+        def json(self) -> list[dict[str, str]] | dict[str, Any]:
+            return [] if made[-1] == "PUT" else {"items": []}
+
+    def request(method: str, url: str, **kwargs: object) -> Answer:
+        made.append(method)
+        return Answer()
+
+    monkeypatch.setattr(discord._session, "request", request)
+
+    assert discord_setup.main() == 0
+    assert made == writes

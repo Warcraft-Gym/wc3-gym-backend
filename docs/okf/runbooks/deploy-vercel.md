@@ -4,7 +4,7 @@ title: Deploy to Vercel
 description: A merge to main builds staging and migrates the staging database in that build; a GitHub Release of a commit on main builds production and migrates it in the build; the Hobby plan sets the limits.
 resource: ../../../vercel.json
 tags: [deploy]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-27T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-28T12:00:00Z }
 stale_after: 2027-04-06T00:00:00Z
 sources:
   - id: vercel-json
@@ -18,7 +18,7 @@ sources:
     title: The staging and branch databases
   - id: discord-setup
     resource: ../../../api/discord_setup.py
-    title: The production build's Discord step
+    title: The production and staging builds' Discord step
   - id: vercel-just
     resource: ../../../just/vercel.just
     title: The Vercel recipes
@@ -30,7 +30,7 @@ sources:
 # A merge: staging
 
 1. Merge the pull request into `main`. The `Deploy` workflow uploads the tree to Vercel, which builds it as a preview: that preview is staging, and the workflow points the staging address at it once it serves. Production does not change. A merge that changed only `docs/`, `.github/`, the agent guides or the justfile deploys nothing.
-2. The preview build runs `api/preview_db.py`, which brings the staging template and the shared staging database to head. The build that serves staging is the build that migrated its database.
+2. The preview build runs `api/preview_db.py`, which brings the staging template and the shared staging database to head. The build that serves staging is the build that migrated its database. The same build then registers the slash commands and uploads the app emojis for the staging Discord application (`api/discord_setup.py`), as the production build does for its own; a preview of another branch skips that step.
 
 # A release: production
 

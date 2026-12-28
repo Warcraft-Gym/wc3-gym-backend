@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-28
+
+* **Update**: the staging build registers the slash commands and uploads the emojis for the staging Discord application, as the production build does for its own; a preview of another branch skips the step. [Discord setup](runbooks/discord-setup.md), [deploy](runbooks/deploy-vercel.md), [Discord integration](concepts/discord-integration.md).
+
 ## 2026-12-27
 
 * **Update**: `GET /config/discord-roles?season_id=` names who holds each rule's role already in `keep`, in place of a count, so the roles page lists everyone a rule concerns. [Discord integration](concepts/discord-integration.md).
