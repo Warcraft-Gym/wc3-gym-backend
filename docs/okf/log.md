@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-28
+
+* **Update**: the staging build registers the slash commands and uploads the emojis for the staging Discord application, as the production build does for its own; a preview of another branch skips the step. [Discord setup](runbooks/discord-setup.md), [deploy](runbooks/deploy-vercel.md), [Discord integration](concepts/discord-integration.md).
+
 ## 2026-12-27
 
 * **Update**: [Discord role rules are per season](decisions/app-managed-roles.md). `discord_role_binding` holds a season's rules, a season role, one per team and a fantasy role, with `season_id` required; `scope`, `synced` and the captain, champion and admin kinds are gone, and the migration moves each binding into its season. A captain earns the team and season roles, a signup earns none. [discord_role_binding](data/tables/discord_role_binding.md).

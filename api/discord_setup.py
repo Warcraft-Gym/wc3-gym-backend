@@ -1,11 +1,13 @@
 """Register the guild's slash commands and upload the app emojis.
 
-The production build runs this after the migrations (`vercel.json`), with the
-production environment, so the bot token stays in Vercel and no one runs the
-step by hand. Both writes repeat safely: the command list replaces itself, and
-an emoji that exists already is left alone. A Discord that refuses or cannot be
-reached prints a warning and the build goes on, since a release never waits on
-Discord. Without the three Discord values it does nothing.
+The production build and the staging build run this after the migrations
+(`vercel.json`), each with its own environment and so its own Discord
+application, so the bot token stays in Vercel and no one runs the step by hand.
+Both writes repeat safely: the command list replaces itself, and an emoji that
+exists already is left alone. A Discord that refuses or cannot be reached prints
+a warning and the build goes on, since a release never waits on Discord. Without
+the three Discord values it does nothing, and neither does a preview of a branch
+other than main: Discord sends the staging application's commands to staging.
 """
 
 import os
@@ -28,6 +30,10 @@ def _reason(error: Exception) -> str:
 
 
 def main() -> int:
+    # The Deploy workflow names main on the build that becomes staging
+    if os.getenv("VERCEL_ENV") == "preview" and os.getenv("PREVIEW_BRANCH") != "main":
+        print("Discord setup skipped: a preview registers only as staging")
+        return 0
     missing = [name for name in NEEDED if not os.getenv(name)]
     if missing:
         print(f"Discord setup skipped: {', '.join(missing)} not set")
