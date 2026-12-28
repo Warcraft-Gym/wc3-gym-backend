@@ -95,7 +95,7 @@ class SeasonRule(SQLModel):
     # Earns the role and cannot be reached in the guild
     skipped: list[RoleAccount] = []
     # Earns the role and holds it already
-    unchanged: int = 0
+    keep: list[RoleAccount] = []
 
 
 class SeasonRoles(SQLModel):

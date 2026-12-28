@@ -223,7 +223,7 @@ def test_the_view_names_who_loses_the_role_and_who_cannot_be_reached(
     assert rule["binding_id"] == binding
     assert rule["discord_role"] == "team-a"
     assert rule["add"] == []
-    assert rule["unchanged"] == 1
+    assert _names(rule["keep"]) == ["P1"]
     assert rule["remove"] == [
         {
             "user_id": seeded["player_ids"][2],
@@ -280,7 +280,11 @@ def test_a_sync_applies_the_view_and_names_what_discord_refused(
         ("DELETE", f"{MEMBERS}/3/roles/team-a"),
     ]
     rule = _rule(_view(client, auth_headers, seeded["season_id"]), "Alpha")
-    assert (_names(rule["add"]), rule["remove"], rule["unchanged"]) == (["P2"], [], 1)
+    assert (_names(rule["add"]), rule["remove"], _names(rule["keep"])) == (
+        ["P2"],
+        [],
+        ["P1"],
+    )
     assert [call for call in calls if call[1] == LIST] == [("GET", LIST)]
 
 
