@@ -179,10 +179,15 @@ def get_user(
 def for_caller(
     users: list[UserListPublic], login: dict[str, Any] | None
 ) -> list[UserListPublic] | list[UserMemberListPublic]:
-    """The rows as sent: an admin also gets the Discord account."""
-    if not is_admin(login):
+    """The rows as sent: an admin also gets the Discord account, a captain the
+    Discord name alone."""
+    if is_admin(login):
+        hidden: dict[str, None] = {}
+    elif login is not None and login.get("role") == "captain":
+        hidden = {"discordId": None}
+    else:
         return users
-    return [UserMemberListPublic.model_validate(dict(user)) for user in users]
+    return [UserMemberListPublic.model_validate(dict(user) | hidden) for user in users]
 
 
 @router.get("/users")

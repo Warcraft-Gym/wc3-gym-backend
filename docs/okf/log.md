@@ -1,5 +1,10 @@
 # Bundle history
 
+## 2027-01-01
+
+* **Update**: `DELETE /events/{event_id}/signups` answers 409 and removes nothing while a team of the season holds one of the players named. [user_season_signup](data/tables/user_season_signup.md), [GNL season](concepts/gnl-season.md).
+* **Update**: `GET /users` and `POST /users/search` serve `discordTag` to a captain too, with `discordId` null. [users](data/tables/users.md).
+
 ## 2026-12-28
 
 * **Update**: the staging build registers the slash commands and uploads the emojis for the staging Discord application, as the production build does for its own; a preview of another branch skips the step. [Discord setup](runbooks/discord-setup.md), [deploy](runbooks/deploy-vercel.md), [Discord integration](concepts/discord-integration.md).

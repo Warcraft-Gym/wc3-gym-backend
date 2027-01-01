@@ -636,25 +636,42 @@ class SeasonService:
             )
             if signup is None:
                 raise NotFoundError("You are not signed up for this season")
-            drafted = session.scalar(
-                select(col(DBUserTeamSeason.team_id))
-                .where(
-                    col(DBUserTeamSeason.season_id) == season_id,
-                    col(DBUserTeamSeason.user_id) == user_id,
-                )
-                .limit(1)
-            )
-            if drafted is not None:
+            if self._drafted(session, season_id, [user_id]):
                 raise ApiError(
                     409, {"error": "A team holds you; an admin removes a signup now"}
                 )
             session.delete(signup)
 
+    @staticmethod
+    def _drafted(
+        session: OrmSession, season_id: int, user_ids: Sequence[int]
+    ) -> str | None:
+        """The name of one of these players a team of the season holds, if any."""
+        return session.scalar(
+            select(col(User.name))
+            .join(DBUserTeamSeason, col(DBUserTeamSeason.user_id) == col(User.id))
+            .where(
+                col(DBUserTeamSeason.season_id) == season_id,
+                col(User.id).in_(user_ids),
+            )
+            .limit(1)
+        )
+
     def remove_user_signup(self, season_id: int, user_ids: list[int]) -> SeasonPublic:
+        """An admin removes these signups, all or none: a player a team holds
+        leaves the team first, so no roster names a player with no signup."""
         with Session.begin() as session:
             season = session.get(Season, season_id)
             if not season:
                 raise NotFoundError(f"Season not found by id: {season_id}")
+            if drafted := self._drafted(session, season_id, user_ids):
+                raise ApiError(
+                    409,
+                    {
+                        "error": f"{drafted} is on a team this season. "
+                        "Take the player off the team first."
+                    },
+                )
             for user_id in user_ids:
                 user = session.get(User, user_id)
                 if not user:

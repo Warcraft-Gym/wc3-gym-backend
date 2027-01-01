@@ -297,7 +297,7 @@ class TrophyPublic(SQLModel):
 
 
 class UserMemberListPublic(UserListPublic):
-    """A list row read by an admin: the Discord account is served."""
+    """A list row read by an admin, or by a captain, whose `discordId` is null."""
 
     discordTag: str | None = None
     discordId: str | None = None
