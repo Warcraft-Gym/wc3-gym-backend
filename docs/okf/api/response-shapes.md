@@ -4,7 +4,7 @@ title: Response shapes
 description: An entity inside another answer is its summary shape, bounded by the read's event; the detail comes only from the entity's own read, a write answers through that read, and the relationships of the main models refuse an on-the-spot load.
 resource: ../../../app/models/user.py
 tags: [api, data]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-19T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2027-01-01T20:00:00Z }
 sources:
   - id: user
     resource: ../../../app/models/user.py
@@ -56,7 +56,7 @@ sources:
 
 | Entity | Summary, when embedded | List row | Detail, from its own read |
 |---|---|---|---|
-| User | `UserSummaryPublic` | `UserListPublic`: the summary, less `record`, plus `signup_seasons`, `fantasy_tier_pinned`, `draft_position`, `draft_excluded` | `UserPublic`: the list row plus `gnl_stats` for every season and `trophies` |
+| User | `UserSummaryPublic` | `UserListPublic`: the summary, less `record`, plus `signup_seasons`, `fantasy_tier_pinned`, `draft_position`, `draft_excluded`, `signed_up_at` (set by `GET /events/{event_id}/signups` alone) | `UserPublic`: the list row plus `gnl_stats` for every season and `trophies` |
 | Team | `TeamSummaryPublic` | `TeamPublic`; `TeamRosterSummaryPublic` on an event's team list, for the GNL website; `TeamRosterPublic`, which the web app keeps | `TeamPublic` from its league; `TeamRosterPublic` from its event |
 | Season | `SeasonSummaryPublic` | `EventPublic`, the detail, on `GET /events` | `EventPublic`; `SeasonPublic` from the writes of an event's teams, maps, rounds and signups |
 | Series | `SeriesPublic`, the players as summaries | `SeriesSummaryPublic` on an event's fixture series list, for the GNL website; `SeriesPublic`, which the web app keeps; `StageSeriesRow` | `SeriesPublic` |

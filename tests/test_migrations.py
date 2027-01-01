@@ -114,6 +114,8 @@ BEFORE_CHECKIN_CLOSE = "d3a8f6c1b294"
 BEFORE_OLD_BOT_SETTINGS = "d47305003af9"
 # The revision before each Discord role binding became a rule of one season
 BEFORE_SEASON_RULES = "f4a9c2e7d138"
+# The revision before a season signup stored when it was made
+BEFORE_SIGNUP_TIME = "a9c4e7f2d816"
 
 
 def comparable(
@@ -2096,3 +2098,36 @@ def test_each_binding_becomes_a_rule_of_one_season(tmp_path: Path) -> None:
             text("SELECT id, scope, synced FROM discord_role_binding ORDER BY id")
         ).all() == [(1, "season", 1), (3, "season", 1), (5, "season", 1)]
     assert "discord_role_hidden" in inspect(engine).get_table_names()
+
+
+def test_a_signup_made_before_the_time_was_stored_has_none(tmp_path: Path) -> None:
+    url = fresh_database(tmp_path, "signup-time")
+    upgrade_to(url, BEFORE_SIGNUP_TIME)
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO event (id, name, series_per_round, kind) "
+                "VALUES (1, 'Season 1', 2, 'gnl')"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO users (id, name, race) VALUES (1, 'P1', 'HU')")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO user_season_signup (user_id, season_id, race) "
+                "VALUES (1, 1, 'HU')"
+            )
+        )
+
+    upgrade_to_head(url)
+
+    with engine.connect() as connection:
+        stored = connection.execute(
+            text("SELECT user_id, signed_up_at FROM user_season_signup")
+        ).all()
+    assert [tuple(row) for row in stored] == [(1, None)]
+    downgrade_to(url, BEFORE_SIGNUP_TIME)
+    columns = {c["name"] for c in inspect(engine).get_columns("user_season_signup")}
+    assert "signed_up_at" not in columns

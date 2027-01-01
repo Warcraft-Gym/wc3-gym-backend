@@ -46,6 +46,7 @@ from app.models.season import (
 )
 from app.models.team import Team
 from app.models.team_season import DBTeamSeason
+from app.models.types import utcnow
 from app.models.user import User, UserListPublic
 from app.models.user_team_season import DBUserTeamSeason
 from app.services import ladder_maps
@@ -599,6 +600,7 @@ class SeasonService:
                                 user=user,
                                 race=signup_race,
                                 played_as=played_as,
+                                signed_up_at=utcnow(),
                             )
                         )
                 except IntegrityError:
@@ -756,6 +758,7 @@ class SeasonService:
                         )
                         user_public.draft_position = signup.draft_position
                         user_public.draft_excluded = signup.draft_excluded
+                        user_public.signed_up_at = signup.signed_up_at
                         user_public.fantasy_tier = tiers.get(signup.user_id)
                         result.append(user_public)
             fill(session, result, current)

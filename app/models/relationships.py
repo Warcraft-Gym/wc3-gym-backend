@@ -13,7 +13,7 @@ from sqlmodel import Field, Relationship, SQLModel, col
 
 from app.models.base import DBModel, ident
 from app.models.enums import Race
-from app.models.types import AwareUTC
+from app.models.types import AwareUTC, UTCDateTime
 
 if TYPE_CHECKING:
     from app.models.fantasy_team import FantasyTeam
@@ -40,6 +40,10 @@ class DBUserSeasonSignup(DBModel, table=True):
     # An admin took the player out of the pick list, so he holds no draft slot
     draft_excluded: bool = Field(
         default=False, sa_column_kwargs={"server_default": "false"}
+    )
+    # Null on an imported signup and on one made before the app stored the time
+    signed_up_at: Annotated[datetime | None, AwareUTC] = Field(
+        default=None, sa_type=UTCDateTime
     )
     user: "User" = Relationship(
         back_populates="signup_seasons", sa_relationship_kwargs={"lazy": "raise_on_sql"}

@@ -10,6 +10,7 @@ from app.models.base import DBModel, PublicModel, ident
 from app.models.enums import Race
 from app.models.season import SeasonSummaryPublic
 from app.models.types import (
+    AwareUTC,
     EnumValue,
     KnownTimeZone,
     NoneToList,
@@ -265,6 +266,8 @@ class UserListPublic(UserSummaryPublic):
     draft_position: int | None = None
     # An admin took the player out of the pick list of the season
     draft_excluded: bool = False
+    # When the signup was made; only the signups of a season name it
+    signed_up_at: Annotated[datetime | None, AwareUTC] = None
 
     @classmethod
     def from_user(cls, user: User, event_id: int | None = None) -> Self:

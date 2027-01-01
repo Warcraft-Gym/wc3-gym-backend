@@ -4,7 +4,7 @@ title: user_season_signup
 description: "One GNL signup: a player registered for one season on one race, with the draft order and fantasy tier an admin sets."
 resource: ../../../../app/models/relationships.py
 tags: [teams, data]
-generated: { by: claude-code/claude-opus-5-6, at: 2027-01-01T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2027-01-01T20:00:00Z }
 verified: { by: process:test_okf, at: 2026-09-24T09:51:01Z }
 sources:
   - id: model
@@ -29,6 +29,7 @@ sources:
 | `fantasy_tier` | INTEGER | yes | The tier an admin's allocation cut the player into. Null means not allocated; the read then derives the tier from the MMR on the apply date. |
 | `draft_position` | INTEGER | yes | The slot an admin moved the player to in the draft order. Null sorts by MMR. |
 | `draft_excluded` | BOOLEAN | no | On: an admin took the player out of the pick list, so they hold no draft slot. |
+| `signed_up_at` | TIMESTAMP | yes | When the signup was made, by the member or by an admin. A repeat signup and a race change keep it. Null on a signup the workbook import wrote and on one made before the column existed. |
 
 # Keys and joins
 

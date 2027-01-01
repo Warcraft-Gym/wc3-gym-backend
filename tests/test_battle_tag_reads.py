@@ -101,6 +101,7 @@ def test_a_new_member_signup_writes_a_tag_row_and_played_as(
     assert [(t.tag, t.source, t.is_active) for t in tags] == [("P9#1234", "link", True)]
     assert signup is not None
     assert signup.played_as == "P9#1234"
+    assert signup.signed_up_at is not None
 
 
 def test_a_member_signing_up_with_a_new_tag_keeps_the_old_one(
