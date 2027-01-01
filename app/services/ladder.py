@@ -376,13 +376,12 @@ class LadderService:
         limit: int = W3C_SYNC_WORKERS,
         max_age: timedelta = SYNC_MAX_AGE,
     ) -> LadderSyncResult:
-        """Sync one chunk of the players on a team of the season."""
+        """Sync one chunk of the players signed up for the season, on a team or not."""
         with Session.begin() as session:
             if session.get(Season, season_id) is None:
                 raise NotFoundError("Season not found")
-            # The ladder page counts the players on a team, so the sync walks
-            # the same list
-            roster = [r for r in _roster(session, season_id) if r.team_id is not None]
+            # The draft reads the MMR of players no team holds yet
+            roster = _roster(session, season_id)
         total = len(roster)
         rows = roster[offset : offset + limit]
         users = [

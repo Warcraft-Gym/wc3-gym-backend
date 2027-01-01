@@ -796,21 +796,20 @@ def test_the_ladder_sync_route_stores_the_matches_of_the_signups(
         assert session.scalar(select(func.count()).select_from(W3CLadderMatch)) == 4
 
 
-def test_the_season_sync_counts_the_players_on_a_team(
+def test_the_season_sync_covers_a_signup_on_no_team(
     app: FastAPI, seeded: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The ladder page shows the players on a team, so the sync walks those."""
+    """Before the draft nobody is on a team, and the draft needs their MMR."""
     for player in seeded["player_ids"]:
         sign_up(seeded["season_id"], player)
     bench = add_player("bench", "bench#9999")
     sign_up(seeded["season_id"], bench.id)
     serve(monkeypatch, {})
 
-    result = LadderService().sync_season(seeded["season_id"])
+    result = LadderService().sync_season(seeded["season_id"], limit=5)
 
-    assert result.total == len(seeded["player_ids"])
-    assert result.synced == seeded["player_ids"]
-    assert bench.id not in result.synced
+    assert result.total == len(seeded["player_ids"]) + 1
+    assert result.synced == [*seeded["player_ids"], bench.id]
 
 
 def test_a_player_synced_a_moment_ago_is_skipped(
