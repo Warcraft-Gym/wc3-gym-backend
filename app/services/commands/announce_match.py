@@ -1,13 +1,15 @@
 """/announcematch: a GNL match of one week announced in the channel.
 
-The command of the earlier bot, with its text: both team roles and every
-series' players tagged, the host marked, the week's starting map, and the
-links to the rules and the week on the GNL website. Running it again for the
-same match edits the post it made instead of posting another.
+The command of the earlier bot: both team roles and every series' players
+tagged, the host marked, the week's starting map, the way to Home for
+scheduling, veto and result, and the links to the rules and the week on the
+GNL website. Running it again for the same match edits the post it made
+instead of posting another.
 """
 
 from typing import Any
 
+from app.core.config import frontend_url
 from app.core.query import QueryUtil
 from app.models.match import MatchPublic
 from app.services import admins, discord_roles
@@ -113,7 +115,7 @@ def card(match_id: int) -> dict[str, Any]:
     if start is not None:
         lines += [
             "",
-            f"STARTING MAP FOR WEEK {week} IS {start.shortname or start.name}",
+            f"STARTING MAP FOR WEEK {week} IS {start.name or start.shortname}",
         ]
     lines.append("")
     series = SeriesService().search(QueryUtil.parse_query(f"match_id == {match.id}"))
@@ -124,12 +126,14 @@ def card(match_id: int) -> dict[str, Any]:
         elif one.host_player_id is not None and one.host_player_id == one.player2_id:
             p2 += " *"
         lines.append(f"{p1} vs {p2}")
+    site = frontend_url()
+    home = f": [Home](<{site}/>)" if site else "."
     lines += [
         "",
         (
             "Players selected for a Bo3 must contact opponents and schedule a match"
-            f" ({dates}). Declare your race choice, post scheduling updates in"
-            " **gnl-scheduling**, and report results in **gnl-replays**."
+            f" ({dates}). Declare your race choice. Book your time, do the map veto"
+            f" and report the result with replays in the app{home}"
         ),
         "",
         (
