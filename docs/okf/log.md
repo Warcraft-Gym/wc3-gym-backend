@@ -5,6 +5,7 @@
 * **Update**: `DELETE /events/{event_id}/signups` answers 409 and removes nothing while a team of the season holds one of the players named. [user_season_signup](data/tables/user_season_signup.md), [GNL season](concepts/gnl-season.md).
 * **Update**: `GET /users` and `POST /users/search` serve `discordTag` to a captain too, with `discordId` null. [users](data/tables/users.md).
 * **Update**: `/announcematch` sends the players to Home in the app to book the time, do the map veto and report the result, and names the starting map in full. [Discord integration](concepts/discord-integration.md).
+* **Update**: `POST /events/{id}/ladder-sync` syncs every signup of the event, on a team or not. [W3Champions](concepts/w3champions.md).
 
 ## 2026-12-28
 

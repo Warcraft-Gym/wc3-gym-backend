@@ -183,7 +183,7 @@ def sync_ladder_season_signups(
     # one chunk = one worker wave
     limit: Annotated[int, Query(ge=1, le=25)] = W3C_SYNC_WORKERS,
 ) -> LadderSyncResult:
-    """Sync one chunk of the season's players: their stats and their matches.
+    """Sync one chunk of the season's signups: their stats and their matches.
 
     The client calls again with next_offset until it answers null. A player
     synced in the last SYNC_MAX_AGE is skipped.
