@@ -28,6 +28,7 @@ from sqlmodel import col, select
 from app.core.db import Session
 from app.core.exceptions import W3CThrottledError
 from app.models.enums import Race
+from app.models.relationships import DBUserSeasonSignup
 from app.models.user import User, UserListPublic
 from app.models.w3c_stats import W3CStatsCreate
 from app.services.users import UserService
@@ -835,6 +836,34 @@ def test_a_signup_records_the_race_it_names(
         first: "UD",
         second: "HU",
     }
+
+
+def test_a_signup_keeps_the_time_it_was_first_made(
+    client: Client, auth_headers: dict[str, str], seeded: dict[str, Any]
+) -> None:
+    """A repeat changes no time, and a signup stored without one reads null."""
+    first, second = seeded["player_ids"][:2]
+    season_id = seeded["season_id"]
+    with Session.begin() as session:
+        session.add(
+            DBUserSeasonSignup(user_id=second, season_id=season_id, race=Race.HU)
+        )
+    before = datetime.now(UTC)
+    sign_up(client, auth_headers, season_id, [first])
+
+    def times() -> dict[int, str | None]:
+        rows = get(client, f"/events/{season_id}/signups")
+        return {row["id"]: row["signed_up_at"] for row in rows}
+
+    made = times()
+    signed_up_at = made[first]
+    assert signed_up_at is not None
+    assert before <= datetime.fromisoformat(signed_up_at) <= datetime.now(UTC)
+    assert made[second] is None
+
+    sign_up(client, auth_headers, season_id, [first, second])
+
+    assert times() == made
 
 
 def test_an_admin_add_keeps_the_race_of_a_player_already_signed_up(
