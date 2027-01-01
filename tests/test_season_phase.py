@@ -11,15 +11,19 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from httpx2 import Client
+from httpx2 import Client, Response
 
 from app.core.db import Session
+from app.models.base import ident
+from app.models.enums import Race
 from app.models.relationships import DBTeamSeasonCaptain, DBUserSeasonSignup
 from app.models.season import Season, SeasonPublic
+from app.models.user import User
 from app.services.maps import MapService
 from app.services.seasons import SeasonService
 from app.services.teams import TeamService
 from app.services.users import UserService
+from tests.seed import active
 from tests.test_fantasy_locks import schedule, score
 from tests.test_player_session import SIGNUP_BODY, link
 
@@ -305,3 +309,49 @@ def test_a_player_not_signed_up_has_nothing_to_withdraw(
     )
 
     assert resp.status_code == 404, resp.text
+
+
+def test_an_admin_removes_a_signup_only_while_no_team_holds_the_player(
+    client: Client, seeded: dict[str, Any], auth_headers: dict[str, str]
+) -> None:
+    """P1 plays for a team, the new player for none. A call that names both
+    removes neither; the new player alone goes, and the profile stays."""
+    season_id, drafted = seeded["season_id"], seeded["player_ids"][0]
+    with Session.begin() as session:
+        free = User(name="Free", battle_tags=active("Free#1"), race=Race.HU)
+        session.add(free)
+        session.flush()
+        free_id = ident(free)
+        for user_id in (free_id, drafted):
+            session.add(
+                DBUserSeasonSignup(user_id=user_id, season_id=season_id, race=Race.HU)
+            )
+
+    def remove(*user_ids: int) -> Response:
+        return client.request(
+            "DELETE",
+            f"/events/{season_id}/signups",
+            json={"user_ids": user_ids},
+            headers=auth_headers,
+        )
+
+    def signed_up() -> set[int]:
+        with Session() as session:
+            return {
+                user_id
+                for user_id in (free_id, drafted)
+                if session.get(
+                    DBUserSeasonSignup, {"user_id": user_id, "season_id": season_id}
+                )
+            }
+
+    refused = remove(free_id, drafted)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == (
+        "P1 is on a team this season. Take the player off the team first."
+    )
+    assert signed_up() == {free_id, drafted}
+    assert remove(free_id).status_code == 200
+    assert signed_up() == {drafted}
+    assert client.get(f"/users/{free_id}").status_code == 200

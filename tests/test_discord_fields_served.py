@@ -1,4 +1,5 @@
-"""A person's Discord account is served only to a logged-in player read.
+"""A person's Discord account is served only to a logged-in player read and
+to an admin's user list; a captain's list carries the Discord name alone.
 
 Every other shape keeps it in memory for the Discord cards and leaves it off
 the wire, so an open read never carries it.
@@ -9,7 +10,7 @@ from typing import Any
 
 from app.core.db import Session
 from app.models.enums import Race
-from app.models.relationships import DBUserSeasonSignup
+from app.models.relationships import DBTeamSeasonCaptain, DBUserSeasonSignup
 from app.services.series import SeriesService
 from app.services.series_cards import reminder_card
 from tests.conftest import Client
@@ -110,3 +111,27 @@ def test_the_user_list_and_search_serve_the_discord_account_to_an_admin_only(
     for headers in (member("2"), {}):
         for answer in rows(headers):
             assert all(bare(row) for row in answer)
+
+
+def test_the_user_list_and_search_serve_a_captain_the_discord_name_alone(
+    client: Client,
+    seeded: dict[str, Any],
+    member: Callable[..., dict[str, str]],
+) -> None:
+    with Session.begin() as session:
+        session.add(
+            DBTeamSeasonCaptain(
+                team_id=seeded["team_a_id"],
+                season_id=seeded["season_id"],
+                user_id=seeded["player_ids"][1],
+            )
+        )
+    headers = member("2")
+
+    for answer in (
+        client.get("/users", headers=headers).json(),
+        client.post("/users/search?query=name == P1", headers=headers).json(),
+    ):
+        p1 = next(row for row in answer if row["name"] == "P1")
+        assert p1.get("discordTag") == "p1"
+        assert p1["discordId"] is None
