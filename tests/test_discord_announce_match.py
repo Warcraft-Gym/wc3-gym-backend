@@ -1,5 +1,5 @@
-"""/announcematch: a week's GNL match announced in the channel with the text
-of the earlier bot, for a captain or an admin, and edited on a second run."""
+"""/announcematch: a week's GNL match announced in the channel, for a captain
+or an admin, and edited on a second run."""
 
 from typing import Any
 
@@ -38,15 +38,17 @@ def captain(seeded: dict[str, Any]) -> str:
     return "1"
 
 
-def test_a_captain_announces_the_match_with_the_old_text_and_the_new_links(
+def test_a_captain_announces_the_match_and_points_the_players_to_the_app(
     client: Client,
     public_key: None,
     discord_calls: list,
     seeded: dict[str, Any],
     captain: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The team names match without case and in either order; a bound team role
     is tagged and a team without one is named; the host carries a star."""
+    monkeypatch.setenv("FRONTEND_URL", "https://gnl.test/")
     with Session.begin() as session:
         session.add(
             DiscordRoleBinding(
@@ -79,16 +81,16 @@ def test_a_captain_announces_the_match_with_the_old_text_and_the_new_links(
                 ),
                 "* indicates host",
                 "",
-                "STARTING MAP FOR WEEK 1 IS CH",
+                "STARTING MAP FOR WEEK 1 IS Concealed Hill",
                 "",
                 "<@1> * vs <@3>",
                 "<@2> vs <@4> *",
                 "",
                 (
                     "Players selected for a Bo3 must contact opponents and schedule a"
-                    " match (Mon 05 Jan - Sun 11 Jan). Declare your race choice, post"
-                    " scheduling updates in **gnl-scheduling**, and report results in"
-                    " **gnl-replays**."
+                    " match (Mon 05 Jan - Sun 11 Jan). Declare your race choice. Book"
+                    " your time, do the map veto and report the result with replays in"
+                    " the app: [Home](<https://gnl.test/>)"
                 ),
                 "",
                 (
@@ -103,6 +105,23 @@ def test_a_captain_announces_the_match_with_the_old_text_and_the_new_links(
         "allowed_mentions": {"parse": ["users", "roles"]},
     }
     assert delete[:2] == ("DELETE", f"{WEBHOOK}/messages/@original")
+
+
+def test_the_announcement_carries_no_link_to_the_app_without_its_address(
+    client: Client,
+    public_key: None,
+    discord_calls: list,
+    seeded: dict[str, Any],
+    captain: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FRONTEND_URL", raising=False)
+
+    send(client, announce(captain))
+
+    content = discord_calls[0][2]["content"]
+    assert "report the result with replays in the app.\n" in content
+    assert "[Home]" not in content
 
 
 def test_a_second_run_edits_the_post_instead_of_posting_again(
