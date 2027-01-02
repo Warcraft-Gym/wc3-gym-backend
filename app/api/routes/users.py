@@ -36,7 +36,7 @@ from app.models.user import (
 )
 from app.models.user_battle_tag import MergePlan, MergeWrite, TagMoveWrite, TagWrite
 from app.models.user_block import SoftBlocksPublic
-from app.models.w3c_ladder_match import LadderPlayer, W3CSeasonLadder
+from app.models.w3c_ladder_match import UserLadder, W3CSeasonLadder
 from app.services import draft_board, home, player_history, player_reads
 
 logger = logging.getLogger(__name__)
@@ -239,7 +239,7 @@ def get_user_ladder(
     service: LadderServiceDep,
     response: Response,
     season_id: int | None = None,
-) -> LadderPlayer:
+) -> UserLadder:
     """One player's ladder record, on the race the league scores him on.
 
     Without a season the answer covers every match the player has. The

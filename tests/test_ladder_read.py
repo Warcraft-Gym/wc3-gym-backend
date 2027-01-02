@@ -22,6 +22,7 @@ from sqlalchemy import case, func, select
 from sqlmodel import col
 
 from app.core import achievements, ladder
+from app.core.achievement_rules import LIFETIME_FROM_W3C_SEASON
 from app.core.achievements import ACHIEVEMENTS, MAP_WIN, TEAM_IDS, Achievement, per_map
 from app.core.db import Session
 from app.models.enums import Race
@@ -31,7 +32,7 @@ from app.models.relationships import DBUserSeasonSignup
 from app.models.season import Season
 from app.models.team import Team
 from app.models.user import User
-from app.models.w3c_ladder_match import W3CLadderMatch
+from app.models.w3c_ladder_match import LadderPlayer, W3CLadderMatch
 from tests.seed import active
 from tests.test_query_budget import count_statements
 
@@ -800,6 +801,66 @@ def test_the_user_ladder_without_a_season_reads_every_match(
     body = client.get(f"/users/{player}/ladder", headers=auth_headers).json()
 
     assert body["games"] == 2
+
+
+def test_the_user_ladder_carries_the_rules_of_the_season(
+    client: Client, auth_headers: dict[str, str], league: dict[str, Any]
+) -> None:
+    """The same player rules the season ladder answers, so the player page
+    lists his locked badges without reading the whole season."""
+    season = league["season_id"]
+    body = user_ladder_of(client, auth_headers, league["player_ids"][0], season)
+
+    rules = ladder_of(client, auth_headers, season)["achievement_rules"]
+    assert rules != []
+    assert body["achievement_rules"] == rules
+
+
+def test_the_user_ladder_without_a_season_carries_no_rules(
+    client: Client, auth_headers: dict[str, str], league: dict[str, Any]
+) -> None:
+    """The all-time scope pays rules of its own, and the answer still lists none."""
+    with Session() as session:
+        session.add_all(default_rows(None))
+        session.commit()
+    player = league["player_ids"][0]
+    add_match(player, "inside", wc3_season=LIFETIME_FROM_W3C_SEASON)
+
+    body = client.get(f"/users/{player}/ladder", headers=auth_headers).json()
+
+    assert body["achievements"] != []
+    assert body["achievement_rules"] == []
+
+
+def test_the_user_ladder_is_the_season_row_plus_the_rules(
+    client: Client, auth_headers: dict[str, str], league: dict[str, Any]
+) -> None:
+    """Every other field is the row the season ladder draws for him."""
+    season = league["season_id"]
+    player = league["player_ids"][0]
+    add_match(player, "a", start_time=INSIDE, won=True)
+    add_match(player, "b", start_time=INSIDE + timedelta(days=1), won=False)
+
+    body = user_ladder_of(client, auth_headers, player, season)
+    row = player_of(ladder_of(client, auth_headers, season), player)
+
+    assert set(body) == set(LadderPlayer.model_fields) | {"achievement_rules"}
+    body.pop("achievement_rules")
+    assert body["achievements"] != []
+    assert body == row
+
+
+def test_the_season_rows_carry_no_rules(
+    client: Client, auth_headers: dict[str, str], league: dict[str, Any]
+) -> None:
+    """The rules sit once on the season answer, never on a player row."""
+    season = league["season_id"]
+    row = player_of(ladder_of(client, auth_headers, season), league["player_ids"][0])
+    rows = client.get(f"/events/{season}/ladder/players", headers=auth_headers).json()
+
+    assert "achievement_rules" not in row
+    assert rows != []
+    assert all("achievement_rules" not in each for each in rows)
 
 
 # Auth and unknown ids.

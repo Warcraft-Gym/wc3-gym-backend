@@ -75,6 +75,7 @@ from app.models.w3c_ladder_match import (
     LadderTeam,
     SeasonLadder,
     SeasonPlayer,
+    UserLadder,
     W3CLadderMatch,
     W3CLadderMatchCreate,
     W3CSeasonLadder,
@@ -263,7 +264,7 @@ class LadderService:
         self,
         user_id: int,
         season_id: int | None = None,
-    ) -> LadderPlayer:
+    ) -> UserLadder:
         """One player's record, on his signup race alone, because that is the
         race the league scores.
 
@@ -310,7 +311,7 @@ class LadderService:
                 _any_race([user_id], window) if season is not None else None,
             )
             answer = _player(
-                LadderPlayer,
+                UserLadder,
                 user,
                 totals.get(user_id),
                 spans.get(user_id),
@@ -323,6 +324,7 @@ class LadderService:
                 # A season reads the race he registered on, null when he did not
                 signed = next((r for r in roster if r.user_id == user_id), None)
                 answer.race = signed.race.value if signed and signed.race else None
+                answer.achievement_rules = _rules(paid, params, False, ctx.pool)
             return answer
 
     def w3c_season_ladder(
