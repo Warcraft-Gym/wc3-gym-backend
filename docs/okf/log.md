@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2027-01-02
+
+* **Update**: `GET /users/{id}/ladder` answers `UserLadder`, which adds `achievement_rules`: the player rules the season pays with `season_id`, empty without one, at no statement more. [W3C ladder and achievements](concepts/ladder-and-achievements.md).
+
 ## 2027-01-01
 
 * **Add**: `user_season_signup.signed_up_at` stores when a signup was made, and `GET /events/{event_id}/signups` serves it; null on an imported signup and on one made before the column. [user_season_signup](data/tables/user_season_signup.md).

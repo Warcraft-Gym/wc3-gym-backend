@@ -141,6 +141,13 @@ class SeasonPlayer(LadderPlayer):
     team_icon_url: str | None = None
 
 
+class UserLadder(LadderPlayer):
+    """One player's own ladder read: his row and the rules his season pays."""
+
+    # Every player rule of the season; his locked ones are these less his earned
+    achievement_rules: list[Achievement] = []
+
+
 class LadderTeam(SQLModel):
     """One team of the season, with the ladder record of every player on it."""
 
